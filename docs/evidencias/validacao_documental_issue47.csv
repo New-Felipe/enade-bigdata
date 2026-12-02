@@ -1,0 +1,51 @@
+﻿ano;id;tipo;numero;pagina_pdf;enunciado;alternativas;imagens;gabarito;rastreabilidade;resultado;observacoes
+2017;enade-formacao-geral-2017-fg-disc-q01;discursiva;1;2;;;;;;PENDENTE;
+2017;enade-formacao-geral-2017-fg-disc-q02;discursiva;2;4;;;;;;PENDENTE;
+2017;enade-formacao-geral-2017-fg-obj-q01;objetiva;1;5;OK;OK;OK;OK;OK;APROVADA;"Conferencia visual com a pagina 5 do PDF oficial. Graficos preservados em PNG; texto OCR corrigido; alternativas A-E conferidas; gabarito C associado."
+2017;enade-formacao-geral-2017-fg-obj-q02;objetiva;2;6;OK;OK;OK;OK;OK;APROVADA;Conferencia com a pagina 6 do PDF oficial. Numerais romanos, acentuacao e alternativas A-E corrigidos e validados. Questao sem imagens. Gabarito oficial C confirmado.
+2017;enade-formacao-geral-2017-fg-obj-q03;objetiva;3;7;OK;OK;OK;OK;OK;APROVADA;"Conferencia com a pagina 7 do PDF oficial. Tabela preservada em PNG; texto OCR da tabela removido; numerais romanos e alternativas A-E corrigidos. Gabarito oficial B confirmado."
+2017;enade-formacao-geral-2017-fg-obj-q04;objetiva;4;8;OK;OK;OK;OK;OK;APROVADA;Conferencia com a pagina 8 do PDF oficial. Enunciado e alternativas A-E conferidos. Tirinha completa em PNG, com quatro quadrinhos e baloes de fala preservados. Gabarito oficial B confirmado. Nenhuma correcao necessaria.
+2017;enade-formacao-geral-2017-fg-obj-q05;objetiva;5;9;OK;OK;OK;OK;OK;APROVADA;Conferencia com a pagina 9 do PDF oficial. Enunciado e alternativas A-E conferidos. Infografico completo, com textos e ilustracoes preservados em PNG. Gabarito oficial C confirmado. Nenhuma correcao necessaria.
+2017;enade-formacao-geral-2017-fg-obj-q06;objetiva;6;10;OK;OK;OK;OK;OK;APROVADA;Conferencia com a pagina 10 do PDF oficial. Enunciado e alternativas A-E conferidos. Alternativa E recuperada integralmente, incluindo o trecho final 'social e pelo racismo.'. Teste de regressao aprovado. Gabarito oficial E confirmado.
+2017;enade-formacao-geral-2017-fg-obj-q07;objetiva;7;11;OK;OK;OK;OK;OK;APROVADA;Conferencia com a pagina 11 do PDF oficial. Enunciado e alternativas A-E conferidos. Alternativa E recuperada integralmente, corrigindo erros de OCR em producao e divulgacao e preservando o trecho final sobre comercializacao dos produtos. Teste de regressao e JSON canonico validados. Gabarito oficial A confirmado.
+2017;enade-formacao-geral-2017-fg-obj-q08;objetiva;8;12;OK;OK;OK;OK;OK;APROVADA;"Enunciado e alternativas conferidos com a prova original; infografico dos ODS preservado; gabarito oficial D confirmado; JSON canonico e testes validados."
+2017;enade-sistemas-de-informacao-2017-ce-disc-q03;discursiva;3;13;;;;;;PENDENTE;
+2017;enade-sistemas-de-informacao-2017-ce-disc-q04;discursiva;4;14;;;;;;PENDENTE;
+2017;enade-sistemas-de-informacao-2017-ce-disc-q05;discursiva;5;15;;;;;;PENDENTE;
+2017;enade-sistemas-de-informacao-2017-ce-obj-q09;objetiva;9;17;OK;OK;OK;OK;OK;APROVADA;"Enunciado e alternativas conferidos com a pagina 17 da prova oficial; numerais romanos corrigidos; questao sem imagens; gabarito oficial C confirmado; JSON canonico e testes validados."
+2017;enade-sistemas-de-informacao-2017-ce-obj-q10;objetiva;10;17;OK;OK;OK;OK;OK;APROVADA;"Enunciado e alternativas conferidos com a pagina 17 da prova oficial; erros de OCR corrigidos; questao sem imagens; gabarito oficial E confirmado; JSON canonico e 13 testes validados."
+2017;enade-sistemas-de-informacao-2017-ce-obj-q11;objetiva;11;18;OK;OK;OK;OK;OK;APROVADA;"Enunciado e alternativas conferidos com a pagina 18 da prova oficial; numerais romanos corrigidos; diagrama DER recuperado e preservado como PNG; gabarito oficial A confirmado; JSON canonico e 14 testes automatizados validados."
+2017;enade-sistemas-de-informacao-2017-ce-obj-q12;objetiva;12;19;OK;OK;OK;OK;OK;APROVADA;"Enunciado e alternativas conferidos com a pagina 19 da prova oficial; numerais romanos e espacamento corrigidos; questao sem imagens; gabarito oficial C confirmado; JSON canonico e 15 testes automatizados validados."
+2017;enade-sistemas-de-informacao-2017-ce-obj-q13;objetiva;13;20;OK;OK;OK;OK;OK;APROVADA;"Enunciado e alternativas conferidos com a pagina 20 da prova oficial; numerais romanos corrigidos; figura da cadeia de valor recuperada e preservada como PNG; gabarito oficial E confirmado; JSON canonico e 16 testes automatizados validados."
+2017;enade-sistemas-de-informacao-2017-ce-obj-q14;objetiva;14;21;OK;OK;OK;OK;OK;APROVADA;"Enunciado e alternativas conferidos com a pagina 21 da prova oficial; questao sem imagens; anulacao confirmada no gabarito oficial do INEP; JSON canonico registra anulada=true e gabarito=null; nenhuma correcao necessaria."
+2017;enade-sistemas-de-informacao-2017-ce-obj-q15;objetiva;15;22;OK;OK;OK;OK;OK;APROVADA;"Enunciado, referencia bibliografica, assercoes I e II e cinco alternativas conferidos com a pagina 22 da prova oficial; questao sem imagens; gabarito oficial A confirmado; JSON canonico correto, sem necessidade de alteracoes."
+2017;enade-sistemas-de-informacao-2017-ce-obj-q16;objetiva;16;22;OK;OK;OK;OK;OK;APROVADA;"Enunciado e alternativas conferidos com a pagina 22 da prova oficial; questao sem imagens; gabarito oficial D confirmado; recuperacao especifica de OCR implementada e validada; rastreabilidade preservada no JSON intermediario; 50 testes de 2017 aprovados."
+2017;enade-sistemas-de-informacao-2017-ce-obj-q17;objetiva;17;23;OK;OK;OK;OK;OK;APROVADA;"Enunciado e alternativas conferidos com a pagina 23 da prova oficial; grafico de frequencia de defeitos preservado em PNG; texto corrompido do OCR removido; JSON intermediario e canonico validados; gabarito oficial B confirmado; 51 testes de 2017 aprovados."
+2017;enade-sistemas-de-informacao-2017-ce-obj-q18;objetiva;18;24;OK;OK;OK;OK;OK;APROVADA;"Enunciado, assercoes I e II e alternativas A-E conferidos com a pagina 24 da prova oficial; algarismos romanos corrigidos no extrator; questao sem imagens; JSON intermediario e canonico validados; gabarito oficial B confirmado; 52 testes de 2017 aprovados."
+2017;enade-sistemas-de-informacao-2017-ce-obj-q19;objetiva;19;24;OK;OK;OK;OK;OK;APROVADA;"Enunciado, conjuntos V e E, afirmacoes I-IV e alternativas A-E conferidos com a pagina 24 da prova oficial; grafo preservado em PNG; erros de OCR corrigidos no extrator; JSON intermediario e canonico validados; gabarito oficial B confirmado; 53 testes de 2017 aprovados."
+2017;enade-sistemas-de-informacao-2017-ce-obj-q20;objetiva;20;25;OK;OK;OK;OK;OK;APROVADA;"Enunciado e expressao logica conferidos com a pagina 25 da prova oficial; erros de codificacao corrigidos no extrator; cinco tabelas-verdade preservadas em PNG; JSON intermediario e canonico validados; gabarito oficial E confirmado; 54 testes de 2017 aprovados."
+2017;enade-sistemas-de-informacao-2017-ce-obj-q21;objetiva;21;26;;;;;;PENDENTE;
+2017;enade-sistemas-de-informacao-2017-ce-obj-q22;objetiva;22;27;;;;;;PENDENTE;
+2017;enade-sistemas-de-informacao-2017-ce-obj-q23;objetiva;23;28;;;;;;PENDENTE;
+2017;enade-sistemas-de-informacao-2017-ce-obj-q24;objetiva;24;29;;;;;;PENDENTE;
+2017;enade-sistemas-de-informacao-2017-ce-obj-q25;objetiva;25;29;;;;;;PENDENTE;
+2017;enade-sistemas-de-informacao-2017-ce-obj-q26;objetiva;26;30;;;;;;PENDENTE;
+2017;enade-sistemas-de-informacao-2017-ce-obj-q27;objetiva;27;30;;;;;;PENDENTE;
+2017;enade-sistemas-de-informacao-2017-ce-obj-q28;objetiva;28;31;;;;;;PENDENTE;
+2017;enade-sistemas-de-informacao-2017-ce-obj-q29;objetiva;29;31;;;;;;PENDENTE;
+2017;enade-sistemas-de-informacao-2017-ce-obj-q30;objetiva;30;32;;;;;;PENDENTE;
+2017;enade-sistemas-de-informacao-2017-ce-obj-q31;objetiva;31;32;;;;;;PENDENTE;
+2017;enade-sistemas-de-informacao-2017-ce-obj-q32;objetiva;32;33;;;;;;PENDENTE;
+2017;enade-sistemas-de-informacao-2017-ce-obj-q33;objetiva;33;34;;;;;;PENDENTE;
+2017;enade-sistemas-de-informacao-2017-ce-obj-q34;objetiva;34;34;;;;;;PENDENTE;
+2017;enade-sistemas-de-informacao-2017-ce-obj-q35;objetiva;35;35;;;;;;PENDENTE;
+2021;enade-formacao-geral-2021-fg-obj-q01;objetiva;1;5;;;;;;PENDENTE;
+2021;enade-formacao-geral-2021-fg-obj-q04;objetiva;4;9;;;;;;PENDENTE;
+2021;enade-sistemas-de-informacao-2021-ce-obj-q09;objetiva;9;17;;;;;;PENDENTE;
+2021;enade-sistemas-de-informacao-2021-ce-obj-q10;objetiva;10;18;;;;;;PENDENTE;
+2021;enade-sistemas-de-informacao-2021-ce-obj-q20;objetiva;20;23;;;;;;PENDENTE;
+2021;enade-sistemas-de-informacao-2021-ce-obj-q21;objetiva;21;24;;;;;;PENDENTE;
+2021;enade-sistemas-de-informacao-2021-ce-obj-q32;objetiva;32;35;;;;;;PENDENTE;
+2021;enade-sistemas-de-informacao-2021-ce-obj-q33;objetiva;33;36;;;;;;PENDENTE;
+2021;enade-sistemas-de-informacao-2021-ce-obj-q34;objetiva;34;38;;;;;;PENDENTE;
+2021;enade-formacao-geral-2021-fg-disc-q01;discursiva;1;2;;;;;;PENDENTE;
