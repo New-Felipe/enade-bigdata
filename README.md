@@ -688,17 +688,51 @@ Na raiz do repositório, instale as dependências:
 python -m pip install -r extractor/requirements.txt
 ```
 
-### Execução
 
-Após baixar a prova ENADE 2021 de Sistemas de Informação e colocá-la no caminho indicado no catálogo, execute:
+### Execução — ENADE 2021
+
+Após baixar os arquivos oficiais da prova e do gabarito do ENADE 2021 de Sistemas de Informação e organizá-los nos caminhos indicados no catálogo, execute os comandos na raiz do projeto.
+
+**1. Gerar as questões intermediárias**
 
 ```powershell
 python -m extractor.gerar_questoes
 ```
 
-Os JSONs serão gerados em:
+Os JSONs intermediários serão gerados em:
 
 `data/processed/enade/2021/sistemas_de_informacao/questoes/`
+
+**2. Gerar as questões canônicas e recuperar as imagens**
+
+```powershell
+python -m extractor.gerar_canonicos
+```
+
+Esse procedimento realiza a conversão para o modelo canônico, associa as informações do gabarito e recupera os conteúdos visuais previstos no processamento.
+
+Os JSONs canônicos serão gerados em:
+
+`data/processed/enade/2021/sistemas_de_informacao/questoes_canonicas/`
+
+As imagens recuperadas serão armazenadas em:
+
+`data/processed/enade/2021/sistemas_de_informacao/questoes_canonicas/imagens/`
+
+O relatório de processamento será salvo em:
+
+`data/processed/enade/2021/sistemas_de_informacao/relatorio_processamento.json`
+
+**3. Resultados esperados**
+
+Após o processamento completo:
+
+- 40 questões analisadas.
+- 40 JSONs canônicos gerados.
+- Nenhuma pendência de geração.
+
+Os arquivos produzidos em `data/processed/` são ignorados pelo Git. Para reproduzi-los, é necessário disponibilizar localmente os PDFs originais e executar novamente os geradores.
+
 
 ### Testes automatizados
 
@@ -726,19 +760,48 @@ de conteúdo das questões.
 A comparação visual com a prova original foi realizada
 para as questões objetiva 01 e discursiva 01.
 
-### Resultados e limitações
 
-Na prova ENADE 2021 de Sistemas de Informação, foram identificadas e exportadas 40 questões: 35 objetivas e 5 discursivas.
+### Resultados e validação — ENADE 2021
 
-As alternativas A–E foram identificadas em 34 questões objetivas.
+O pipeline processa a prova do ENADE 2021 de Sistemas de Informação, composta por 40 questões: 35 objetivas e cinco discursivas.
 
-A questão objetiva 33 possui alternativas em formato de tabelas e foi sinalizada para revisão.
+Após as melhorias implementadas, o processamento contempla:
 
-A extração é predominantemente textual. Imagens, diagramas e mapas não são reconstruídos nos JSONs, e a formatação de consultas SQL pode ser simplificada.
+- Extração e segmentação das 40 questões.
+- Conversão dos documentos para o modelo canônico.
+- Associação das respostas ao gabarito oficial.
+- Recuperação de conteúdos visuais relevantes.
+- Correções textuais específicas para preservar o conteúdo original.
+- Validação dos documentos gerados com JSON Schema.
 
-Os JSONs gerados são intermediários e ainda precisam ser integrados ao Schema definitivo da Issue #1.
+#### Recuperação de conteúdos visuais
 
-Os arquivos produzidos em `data/processed/` são ignorados pelo Git e podem ser reproduzidos executando o extrator.
+Foram implementados tratamentos específicos para questões que possuem elementos gráficos:
+
+- **Objetiva 09:** recuperação do diagrama UML.
+- **Objetiva 10:** recuperação do gráfico.
+- **Objetiva 21:** recuperação do esquema relacional.
+- **Objetiva 32:** recuperação do diagrama de sequência.
+- **Objetiva 33:** recuperação das alternativas apresentadas como imagens.
+
+As imagens definitivas são armazenadas nos diretórios de saída do processamento e referenciadas pelos documentos canônicos correspondentes.
+
+#### Correções textuais
+
+O extrator também contempla correções controladas em questões com problemas de extração textual, incluindo as objetivas 01, 04, 09 e 32 e a discursiva 01.
+
+#### Resultado final
+
+Na execução validada do pipeline de 2021, foram obtidos:
+
+- **40 questões analisadas.**
+- **40 documentos canônicos gerados.**
+- **Nenhuma pendência de geração.**
+
+As correções e recuperações foram acompanhadas por conferência documental com os PDFs originais, conforme as evidências da Issue #47.
+
+Os documentos PDF originais e os arquivos gerados em `data/processed/` permanecem fora do controle de versão, conforme as regras do `.gitignore`.
+
 
 ## Processamento do ENADE 2017 — Issue #47
 
