@@ -12,6 +12,9 @@ from extractor.gabarito import interpretar_gabarito
 from scripts.validar_modelo import CAMINHO_SCHEMA, validar_documento
 from extractor.recuperacao import recuperar_questao_33
 
+from extractor.recuperacao_imagens_enunciado import (
+    anexar_imagem_enunciado,
+)
 
 BASE = Path("data/processed/enade/2021/sistemas_de_informacao")
 
@@ -89,6 +92,63 @@ def main():
             continue
 
         try:
+            # Recupera o diagrama UML da objetiva 09 de 2021.
+            if (
+                questao.get("tipo_questao") == "objetiva"
+                and questao.get("numero_questao") == 9
+                and questao.get("origem", {}).get("pagina") == 17
+                and questao.get("origem", {}).get("arquivo") == PROVA_PDF.name
+            ):
+                questao = anexar_imagem_enunciado(
+                    questao=questao,
+                    caminho_pdf=PROVA_PDF,
+                    pasta_saida=SAIDA,
+                    recorte=(85, 148, 475, 359),
+                    nome_arquivo="enade-2021-ce-obj-q09-diagrama-uml.png",
+                )
+                        # Recupera o grafico da objetiva 10 de 2021.
+            if (
+                questao.get("tipo_questao") == "objetiva"
+                and questao.get("numero_questao") == 10
+                and questao.get("origem", {}).get("pagina") == 18
+                and questao.get("origem", {}).get("arquivo") == PROVA_PDF.name
+            ):
+                questao = anexar_imagem_enunciado(
+                    questao=questao,
+                    caminho_pdf=PROVA_PDF,
+                    pasta_saida=SAIDA,
+                    recorte=(20, 184, 545, 468),
+                    nome_arquivo="enade-2021-ce-obj-q10-grafico.png",
+                )
+                            # Recupera o esquema relacional da objetiva 21 de 2021.
+            if (
+                questao.get("tipo_questao") == "objetiva"
+                and questao.get("numero_questao") == 21
+                and questao.get("origem", {}).get("pagina") == 24
+                and questao.get("origem", {}).get("arquivo") == PROVA_PDF.name
+            ):
+                questao = anexar_imagem_enunciado(
+                    questao=questao,
+                    caminho_pdf=PROVA_PDF,
+                    pasta_saida=SAIDA,
+                    recorte=(20, 129, 550, 225),
+                    nome_arquivo="enade-2021-ce-obj-q21-esquema-relacional.png",
+                )
+                            # Recupera o diagrama de sequencia UML da objetiva 32.
+            if (
+                questao.get("tipo_questao") == "objetiva"
+                and questao.get("numero_questao") == 32
+                and questao.get("origem", {}).get("pagina") == 35
+                and questao.get("origem", {}).get("arquivo") == PROVA_PDF.name
+            ):
+                questao = anexar_imagem_enunciado(
+                    questao=questao,
+                    caminho_pdf=PROVA_PDF,
+                    pasta_saida=SAIDA,
+                    recorte=(20, 140, 550, 493),
+                    nome_arquivo="enade-2021-ce-obj-q32-diagrama-sequencia.png",
+                )
+
             associada = associar_gabarito(questao, registros)
             documento = converter_questao_canonica(associada, 2021)
             erros = validar_documento(validador, documento)

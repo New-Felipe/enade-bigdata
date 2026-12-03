@@ -1,6 +1,6 @@
 ﻿"""Testes da recuperacao da objetiva 20 do ENADE 2017."""
 import unittest
-from unittest.mock import patch
+from unittest.mock import DEFAULT, patch
 from extractor.gerar_questoes_2017 import main
 MODULO = "extractor.gerar_questoes_2017"
 class TestRecuperacaoQuestao20(unittest.TestCase):
@@ -21,6 +21,32 @@ class TestRecuperacaoQuestao20(unittest.TestCase):
                 "alternativas": [],
             }
             for numero in range(1, 41)
+        ]
+                # Simula a extracao original da objetiva 25.
+        extraidas[24]["origem"]["pagina"] = 29
+        extraidas[24]["alternativas"] = [
+            {
+                "letra": letra,
+                "texto": (
+                    "Calcular a faixa de cr\u00e9dito de cliente. alia."
+                    if letra == "E"
+                    else "Alternativa simulada."
+                ),
+            }
+            for letra in "ABCDE"
+        ]
+
+        # Simula a extracao original da objetiva 28.
+        extraidas[27]["origem"]["pagina"] = 31
+        extraidas[27]["texto"] = (
+            "O cronograma atrasou O projeto."
+        )
+        extraidas[27]["alternativas"] = [
+            {
+                "letra": letra,
+                "texto": "Alternativa simulada.",
+            }
+            for letra in "ABCDE"
         ]
         imagens = [
             {
@@ -61,6 +87,13 @@ class TestRecuperacaoQuestao20(unittest.TestCase):
                 f"{MODULO}.recuperar_alternativas_visuais_duas_colunas",
                 return_value=imagens,
             ) as recuperar,
+            patch.multiple(
+                MODULO,
+                **{
+                    f"corrigir_objetiva_{numero}_2017": DEFAULT
+                    for numero in (26, 27, 29, 30, 31, 32, 33, 34)
+                },
+            ),
             patch(
                 f"{MODULO}.salvar_questoes_json",
                 return_value=["simulado.json"] * 40,

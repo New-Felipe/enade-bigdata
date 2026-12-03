@@ -13,6 +13,9 @@ from extractor.recuperacao_alternativas_visuais import (
     recuperar_alternativas_visuais_duas_colunas,
 )
 from extractor.recuperacao_discursivas_2017 import (
+    recuperar_discursiva_01_2017,
+    recuperar_discursiva_02_2017,
+    recuperar_discursiva_03_2017,
     recuperar_discursiva_04_2017,
     recuperar_discursiva_05_2017,
 )
@@ -60,6 +63,43 @@ def recuperar_questao_2017(
     pasta_saida,
 ):
     """Seleciona a recuperacao adequada para as questoes de 2017."""
+
+    if (
+        plano["tipo_questao"] == "discursiva"
+        and plano["numero_questao"] == 1
+    ):
+        return recuperar_discursiva_01_2017(
+            plano=plano,
+            caminho_pdf=caminho_pdf,
+            arquivo_origem=arquivo_origem,
+            executavel_tesseract=executavel_tesseract,
+            pasta_saida=pasta_saida,
+        )
+
+    if (
+        plano["tipo_questao"] == "discursiva"
+        and plano["numero_questao"] == 2
+    ):
+        return recuperar_discursiva_02_2017(
+            plano=plano,
+            caminho_pdf=caminho_pdf,
+            arquivo_origem=arquivo_origem,
+            executavel_tesseract=executavel_tesseract,
+            pasta_saida=pasta_saida,
+        )
+
+    if (
+        plano["tipo_questao"] == "discursiva"
+        and plano["numero_questao"] == 3
+    ):
+        return recuperar_discursiva_03_2017(
+            plano=plano,
+            caminho_pdf=caminho_pdf,
+            arquivo_origem=arquivo_origem,
+            executavel_tesseract=executavel_tesseract,
+            pasta_saida=pasta_saida,
+        )
+
     if (
         plano["tipo_questao"] == "discursiva"
         and plano["numero_questao"] == 4
@@ -1423,6 +1463,638 @@ def recuperar_questao_2017(
                     "verifique o resultado do OCR."
                 )
     return questao
+
+def corrigir_objetiva_23_2017(questao, caminho_pdf, pasta_saida):
+    if questao["origem"]["pagina"] != 28:
+        raise ValueError(
+            "Pagina inesperada para a objetiva 23."
+        )
+
+    with pymupdf.open(caminho_pdf) as documento:
+        pagina = documento[27]
+        limites = pagina.rect
+
+        recorte = (
+            round(limites.x0 + limites.width * 0.05, 2),
+            round(limites.y0 + limites.height * 0.205, 2),
+            round(limites.x0 + limites.width * 0.95, 2),
+            round(limites.y0 + limites.height * 0.62, 2),
+        )
+
+    questao = anexar_imagem_enunciado(
+        questao=questao,
+        caminho_pdf=caminho_pdf,
+        pasta_saida=pasta_saida,
+        recorte=recorte,
+        nome_arquivo="questao_23_joins_sql.png",
+    )
+
+    questao["texto"] = (
+        "No modelo de dados relacional, uma junção entre tabelas cria "
+        "uma pseudo-tabela derivada de duas ou mais tabelas de acordo "
+        "com os critérios especificados, similar às regras da teoria "
+        "dos conjuntos. Nos conjuntos a seguir, as áreas hachuradas "
+        "representam os resultados das consultas SQL (padrão) em que "
+        "id é uma chave primária e fk uma chave estrangeira.\n\n"
+        "Assinale a opção em que a declaração SQL é equivalente ao "
+        "conjunto apresentado a seguir."
+    )
+
+    alternativas = questao["alternativas"]
+    if [a["letra"] for a in alternativas] != list("ABCDE"):
+        raise ValueError(
+            "Alternativas inesperadas na objetiva 23."
+        )
+
+    alternativas_corrigidas_23 = [
+        "SELECT * FROM Tabela1 t1 JOIN Tabela2 t2 ON t1.id = t2.fk;",
+        "SELECT * FROM Tabela1 t1 RIGHT JOIN Tabela2 ON t1.id = t2.fk WHERE t2.fk <> NULL;",
+        "SELECT * FROM Tabela1 t1 WHERE EXISTS (SELECT 1 FROM Tabela2 t2 WHERE t2.id = t1.fk);",
+        "SELECT * FROM Tabela1 t1 RIGHT JOIN Tabela2 t2 ON t1.id = t2.fk WHERE t1.id IS NULL;",
+        "SELECT * FROM Tabela1 t1 WHERE NOT EXISTS (SELECT 1 FROM Tabela2 t2 WHERE t2.id = t1.fk);",
+    ]
+
+    for alternativa, texto_corrigido in zip(
+        alternativas,
+        alternativas_corrigidas_23,
+    ):
+        alternativa["texto"] = texto_corrigido
+    return questao
+
+
+def corrigir_objetiva_24_2017(questao_24):
+    texto_original_24 = questao_24.get("texto", "")
+    alternativas_24 = questao_24.get("alternativas", [])
+    if (
+        questao_24.get("origem", {}).get("pagina") != 29
+        or "QUANTIDADE NOTA DE CLIENTES" not in texto_original_24
+        or "Considerando essa situa" not in texto_original_24
+        or len(alternativas_24) != 5
+        or [
+            a.get("letra") for a in alternativas_24
+        ] != list("ABCDE")
+        or any(
+            not isinstance(a.get("texto"), str)
+            or a.get("imagem")
+            for a in alternativas_24
+        )
+    ):
+        raise ValueError(
+            "Extracao da objetiva 24 mudou. "
+            "Revisar antes de corrigir."
+        )
+    questao_24["texto"] = (
+        "Em uma pesquisa de satisfa\u00e7\u00e3o com notas "
+        "de 0 a 10, sendo 0 muito insatisfeito e 10 "
+        "muito satisfeito, uma empresa construiu um "
+        "quadro, mostrado a seguir, com o resumo das "
+        "notas atribu\u00eddas pelos seus clientes aos "
+        "servi\u00e7os recebidos.\n\n"
+        "NOTA | QUANTIDADE DE CLIENTES\n"
+        "0 | 0\n"
+        "1 | 0\n"
+        "2 | 0\n"
+        "3 | 1\n"
+        "4 | 2\n"
+        "5 | 2\n"
+        "6 | 2\n"
+        "7 | 2\n"
+        "8 | 2\n"
+        "9 | 1\n"
+        "10 | 0\n\n"
+        "Considerando essa situa\u00e7\u00e3o e as "
+        "informa\u00e7\u00f5es apresentadas, "
+        "avalie as afirma\u00e7\u00f5es a seguir.\n\n"
+        "I. A m\u00e9dia das notas dos clientes "
+        "\u00e9 igual a 6,0.\n"
+        "II. A mediana das notas dos clientes "
+        "\u00e9 igual a 6,0.\n"
+        "III. O desvio padr\u00e3o populacional "
+        "\u00e9 menor do que 3,0.\n"
+        "IV. O conjunto de dados \u00e9 amodal.\n"
+        "V. Um cliente que atribuiu nota 3,0 "
+        "encontra-se no 1\u00ba quartil.\n\n"
+        "\u00c9 correto apenas o que se afirma em"
+    )
+    alternativas_corrigidas_24 = [
+        "I, II e III.",
+        "I, II e V.",
+        "I, III e IV.",
+        "II, IV e V.",
+        "III, IV e V.",
+    ]
+    for alternativa, texto_corrigido in zip(
+        alternativas_24,
+        alternativas_corrigidas_24,
+    ):
+        alternativa["texto"] = texto_corrigido
+    return questao_24
+
+def corrigir_objetiva_26_2017(questao_26):
+    """Recupera a objetiva 26 com base na pagina 30 do PDF original."""
+    texto_original = questao_26.get("texto", "")
+    alternativas = questao_26.get("alternativas", [])
+
+    if (
+        questao_26.get("tipo_questao") != "objetiva"
+        or questao_26.get("numero_questao") != 26
+        or questao_26.get("origem", {}).get("pagina") != 30
+        or "Algumas linguagens de programação" not in texto_original
+        or "SEBESTA" not in texto_original
+        or len(alternativas) != 5
+        or [a.get("letra") for a in alternativas] != list("ABCDE")
+        or any(
+            not isinstance(a.get("texto"), str)
+            or a.get("imagem")
+            for a in alternativas
+        )
+    ):
+        raise ValueError(
+            "Extracao da objetiva 26 mudou. "
+            "Revisar antes de corrigir."
+        )
+
+    questao_26["texto"] = (
+        "Algumas linguagens de programação obedecem a uma ordem "
+        "específica no que diz respeito à avaliação de operadores. "
+        "A precedência dos operadores aritméticos, relacionais e "
+        "booleanos é demonstrada na tabela a seguir, na qual os "
+        "operadores ++ e --, pré ou pós-fixados, respectivamente, "
+        "incrementam ou decrementam a variável, como no exemplo: "
+        "variável x com valor 0, resultado de ++x é igual a 1 e o "
+        "de --x é igual a -1.\n\n"
+        "Ordem de precedência (do maior para o menor) | Operadores\n"
+        "1 | ++ e -- pós-fixados\n"
+        "2 | + e - unários, ++ e -- pré-fixados, !\n"
+        "3 | *, /, %\n"
+        "4 | + e - binários\n"
+        "5 | <, >, <=, >=\n"
+        "6 | =, !=\n"
+        "7 | &&\n"
+        "8 | ||\n\n"
+        "SEBESTA, R. W. Conceitos de linguagens de programação. "
+        "Porto Alegre: Bookman, 2011 (adaptado).\n\n"
+        "Considerando essas informações e sabendo que as variáveis "
+        "a, b e c têm, em determinado momento, os valores 1, 2 e 0, "
+        "respectivamente, assinale a opção em que o resultado da "
+        "expressão apresentada corresponde ao da expressão "
+        "-a * ++b - --c."
+    )
+
+    alternativas_corrigidas = [
+        "a * b++ - --c",
+        "--b > a * c",
+        "--c/a * --b",
+        "++c/--b * ++a",
+        "-a * b++ - c--",
+    ]
+
+    for alternativa, texto_corrigido in zip(
+        alternativas, alternativas_corrigidas
+    ):
+        alternativa["texto"] = texto_corrigido
+
+    return questao_26
+
+
+def corrigir_objetiva_27_2017(questao_27):
+    """Recupera a objetiva 27 com base na pagina 30 do PDF."""
+    texto_original = questao_27.get("texto", "")
+    alternativas = questao_27.get("alternativas", [])
+
+    if (
+        questao_27.get("tipo_questao") != "objetiva"
+        or questao_27.get("numero_questao") != 27
+        or questao_27.get("origem", {}).get("pagina") != 30
+        or "A forma como o conhecimento se apresenta" not in texto_original
+        or "TAKEUCHI" not in texto_original
+        or len(alternativas) != 5
+        or [a.get("letra") for a in alternativas] != list("ABCDE")
+        or any(
+            not isinstance(a.get("texto"), str)
+            or a.get("imagem")
+            for a in alternativas
+        )
+    ):
+        raise ValueError(
+            "Extracao da objetiva 27 mudou. "
+            "Revisar antes de corrigir."
+        )
+
+    questao_27["texto"] = (
+        "A forma como o conhecimento se apresenta pode ser "
+        "classificada em tácita e explícita. O conhecimento "
+        "tácito é desenvolvido pelas experiências e relacionamentos "
+        "pessoais ou profissionais de um indivíduo, não é "
+        "mensurável e é pessoal. O conhecimento explícito é a "
+        "disseminação, aplicação, transmissão, de maneira formal, "
+        "do conhecimento adquirido.\n\n"
+        "TAKEUCHI, H.; NONAKA, I. Gestão do conhecimento. "
+        "Porto Alegre: Bookman, 2008 (adaptado).\n\n"
+        "Considerando o desenvolvimento de software e a "
+        "utilização do conhecimento tácito e explícito, "
+        "avalie as afirmações a seguir.\n\n"
+        "I. Durante as etapas de desenvolvimento do software, "
+        "são utilizados tanto os conhecimentos pré existentes "
+        "do indivíduo quanto os conhecimentos adquiridos "
+        "durante o desenvolvimento.\n\n"
+        "II. O uso do conhecimento explícito restringe-se "
+        "às fases de levantamento dos requisitos, quando o "
+        "usuário indica sua necessidade e as funcionalidades "
+        "requeridas para o desenvolvimento do software.\n\n"
+        "III. O uso do conhecimento tácito restringe-se às "
+        "fases de desenvolvimento, quando se emprega conhecimento "
+        "de transformação da necessidade do usuário e "
+        "características técnicas para produzir um sistema "
+        "de informação.\n\n"
+        "É correto o que se afirma em"
+    )
+
+    alternativas_corrigidas = [
+        "I, apenas.",
+        "III, apenas.",
+        "I e II, apenas.",
+        "II e III, apenas.",
+        "I, II e III.",
+    ]
+
+    for alternativa, texto_corrigido in zip(
+        alternativas, alternativas_corrigidas
+    ):
+        alternativa["texto"] = texto_corrigido
+
+    return questao_27
+def corrigir_objetiva_29_2017(questao_29):
+    """Recupera a objetiva 29 com base na pagina 31 do PDF."""
+    texto_original = questao_29.get("texto", "")
+    alternativas = questao_29.get("alternativas", [])
+
+    if (
+        questao_29.get("tipo_questao") != "objetiva"
+        or questao_29.get("numero_questao") != 29
+        or questao_29.get("origem", {}).get("pagina") != 31
+        or "Uma empresa que vende produtos cosméticos" not in texto_original
+        or "Revisão do plano de vendas" not in texto_original
+        or "Apuração das vendas" not in texto_original
+        or len(alternativas) != 5
+        or [a.get("letra") for a in alternativas] != list("ABCDE")
+        or any(
+            not isinstance(a.get("texto"), str)
+            or a.get("imagem")
+            for a in alternativas
+        )
+    ):
+        raise ValueError(
+            "Extracao da objetiva 29 mudou. "
+            "Revisar antes de corrigir."
+        )
+
+    questao_29["texto"] = (
+        "Uma empresa que vende produtos cosméticos com vendas "
+        "diretas conta com diferentes módulos de software que "
+        "atendem aos níveis operacional, tático e estratégico. "
+        "Após diagnóstico situacional, verificou-se a possibilidade "
+        "de melhoria na operação e no suporte do processo "
+        "\"Revisão do plano de vendas\", exibido na figura a seguir.\n\n"
+        "Fluxo do processo:\n"
+        "Setor de vendas -> Apuração das vendas\n"
+        "Departamento de vendas -> Comparação com o previsto\n"
+        "Diretoria de marketing -> Revisão do plano de vendas\n\n"
+        "Os atores envolvidos no processo são o setor de vendas, "
+        "o departamento de vendas e a diretoria de marketing. "
+        "Inicialmente, o setor de vendas faz a apuração das vendas "
+        "no período. Com base nessa informação, o departamento de "
+        "vendas faz a comparação entre as vendas realizadas e as "
+        "previstas. Por fim, a diretoria de marketing, baseada "
+        "nessa comparação, realiza o plano de vendas.\n\n"
+        "Nessa situação, caso se decida implementar a tecnologia "
+        "BPMS (Business Process Management System), o impacto "
+        "decorrente dessa implementação será"
+    )
+
+    alternativas_corrigidas = [
+        "redução do tempo de envio e recebimento dos dados entre os níveis organizacionais.",
+        "redução de despesas de vendas como decorrência da melhoria do processo.",
+        "redução na quantidade de módulos independentes necessários para operar o sistema.",
+        "maior precisão na previsão de vendas como decorrência da melhoria do processo.",
+        "maior precisão no plano de vendas como decorrência da melhoria do processo.",
+    ]
+
+    for alternativa, texto_corrigido in zip(
+        alternativas, alternativas_corrigidas
+    ):
+        alternativa["texto"] = texto_corrigido
+
+    return questao_29
+
+def corrigir_objetiva_30_2017(questao_30):
+    """Recupera a objetiva 30 com base na pagina 32 do PDF."""
+    texto_original = questao_30.get("texto", "")
+    alternativas = questao_30.get("alternativas", [])
+
+    if (
+        questao_30.get("tipo_questao") != "objetiva"
+        or questao_30.get("numero_questao") != 30
+        or questao_30.get("origem", {}).get("pagina") != 32
+        or "Para garantir a qualidade" not in texto_original
+        or "gerenciamento de configuração" not in texto_original
+        or len(alternativas) != 5
+        or [a.get("letra") for a in alternativas] != list("ABCDE")
+        or any(
+            not isinstance(a.get("texto"), str)
+            or a.get("imagem")
+            for a in alternativas
+        )
+    ):
+        raise ValueError(
+            "Extracao da objetiva 30 mudou. "
+            "Revisar antes de corrigir."
+        )
+
+    questao_30["texto"] = (
+        "Para garantir a qualidade no desenvolvimento de software "
+        "é indispensável definir processos para gerenciar mudanças "
+        "no escopo do produto e configurações do software em "
+        "desenvolvimento. Esses processos incluem atividades de "
+        "planejamento, validação, verificação e gerenciamento de "
+        "versões (mudanças ou releases).\n\n"
+        "Considerando as informações apresentadas, avalie as "
+        "afirmações a seguir.\n\n"
+        "I. O gerenciamento de mudanças acompanha a solicitação "
+        "de alterações no software, define os custos, seus impactos "
+        "e quando estas devem ser implementadas.\n\n"
+        "II. A revisão dos artefatos de software tem por objetivo "
+        "armazenar a documentação em um repositório central.\n\n"
+        "III. A verificação de software tem o objetivo de controle "
+        "de versões da documentação.\n\n"
+        "IV. A validação de software tem o objetivo de garantir "
+        "que as necessidades e expectativas do cliente sejam "
+        "atendidas.\n\n"
+        "V. O gerenciamento de configuração controla a edição "
+        "simultânea dos artefatos do software, mantém o controle "
+        "das versões do software e recomenda a auditoria das "
+        "configurações.\n\n"
+        "É correto apenas o que se afirma em"
+    )
+
+    alternativas_corrigidas = [
+        "I, II e III.",
+        "I, II e IV.",
+        "I, IV e V.",
+        "II, III e V.",
+        "III, IV e V.",
+    ]
+
+    for alternativa, texto_corrigido in zip(
+        alternativas, alternativas_corrigidas
+    ):
+        alternativa["texto"] = texto_corrigido
+
+    return questao_30
+
+def corrigir_objetiva_31_2017(questao_31):
+    """Recupera a objetiva 31 com base na pagina 32 do PDF."""
+    texto_original = questao_31.get("texto", "")
+    alternativas = questao_31.get("alternativas", [])
+
+    if (
+        questao_31.get("tipo_questao") != "objetiva"
+        or questao_31.get("numero_questao") != 31
+        or questao_31.get("origem", {}).get("pagina") != 32
+        or "A cloud computing" not in texto_original
+        or "Middleware" not in texto_original
+        or "Ferramentas e aplicações" not in texto_original
+        or len(alternativas) != 5
+        or [a.get("letra") for a in alternativas] != list("ABCDE")
+        or any(
+            not isinstance(a.get("texto"), str)
+            or a.get("imagem")
+            for a in alternativas
+        )
+    ):
+        raise ValueError(
+            "Extracao da objetiva 31 mudou. "
+            "Revisar antes de corrigir."
+        )
+
+    questao_31["texto"] = (
+        "A cloud computing (computação em nuvem) tem o objetivo "
+        "de fornecer recursos de hardware e software sob demanda "
+        "a partir de servidores interligados pela internet, "
+        "seguindo o princípio da computação em grid (grade). "
+        "Uma arquitetura em grid é descrita por meio das quatro "
+        "camadas a seguir.\n\n"
+        "• Rede: executa a comunicação e se utiliza da parte física;\n"
+        "• Recursos: formada pelos servidores de armazenamento "
+        "e/ou processamento;\n"
+        "• Middleware: formada pelo software responsável pela "
+        "troca de informações;\n"
+        "• Ferramentas e aplicações: representada pelos aplicativos.\n\n"
+        "De acordo com o texto, avalie as afirmações a seguir.\n\n"
+        "I. A camada de ferramentas e aplicações é responsável "
+        "pela negociação das transações de dados no grid.\n\n"
+        "II. A camada middleware é responsável pela "
+        "interconectividade e comunicação entre os membros do grid.\n\n"
+        "III. A camada de rede é responsável pela conectividade "
+        "entre os diferentes membros do grid.\n\n"
+        "IV. A camada de recursos é responsável pela segurança "
+        "dos dados nas aplicações do grid.\n\n"
+        "É correto apenas o que se afirma em"
+    )
+
+    alternativas_corrigidas = [
+        "I e II.",
+        "II e III.",
+        "III e IV.",
+        "I, II e IV.",
+        "I, III e IV.",
+    ]
+
+    for alternativa, texto_corrigido in zip(
+        alternativas, alternativas_corrigidas
+    ):
+        alternativa["texto"] = texto_corrigido
+
+    return questao_31
+
+def corrigir_objetiva_32_2017(questao_32):
+    """Corrige a objetiva 32 com base na pagina 33 do PDF."""
+    texto = questao_32.get("texto", "")
+    alternativas = questao_32.get("alternativas", [])
+
+    if (
+        questao_32.get("tipo_questao") != "objetiva"
+        or questao_32.get("numero_questao") != 32
+        or questao_32.get("origem", {}).get("pagina") != 33
+        or not isinstance(texto, str)
+        or "A lei Sarbanes-Oxley" not in texto
+        or "Governança de TI" not in texto
+        or len(alternativas) != 5
+        or [a.get("letra") for a in alternativas] != list("ABCDE")
+        or any(
+            not isinstance(a.get("texto"), str)
+            or a.get("imagem")
+            for a in alternativas
+        )
+    ):
+        raise ValueError(
+            "Extracao da objetiva 32 mudou. "
+            "Revisar antes de corrigir."
+        )
+
+    correcoes_afirmacoes = {
+        "\n\nIl. O atendimento": "\n\nI. O atendimento",
+        "\n\nIl. A segurança": "\n\nII. A segurança",
+        "\n\nIl. A integração": "\n\nIII. A integração",
+    }
+
+    for original, corrigido in correcoes_afirmacoes.items():
+        if texto.count(original) != 1:
+            raise ValueError(
+                "Marcador de afirmacao nao encontrado "
+                "de forma unica na objetiva 32."
+            )
+
+        texto = texto.replace(original, corrigido, 1)
+
+    questao_32["texto"] = texto
+
+    alternativas_corrigidas = [
+        "I e II.",
+        "I e III.",
+        "II e IV.",
+        "I, III e IV.",
+        "II, III e IV.",
+    ]
+
+    for alternativa, texto_corrigido in zip(
+        alternativas, alternativas_corrigidas
+    ):
+        alternativa["texto"] = texto_corrigido
+
+    return questao_32
+
+def corrigir_objetiva_33_2017(questao_33):
+    """Corrige a objetiva 33 com base na pagina 34 do PDF."""
+    texto = questao_33.get("texto", "")
+    alternativas = questao_33.get("alternativas", [])
+
+    if (
+        questao_33.get("tipo_questao") != "objetiva"
+        or questao_33.get("numero_questao") != 33
+        or questao_33.get("origem", {}).get("pagina") != 34
+        or not isinstance(texto, str)
+        or "Tendo em vista que a informação" not in texto
+        or "FONTES, E." not in texto
+        or len(alternativas) != 5
+        or [a.get("letra") for a in alternativas] != list("ABCDE")
+        or any(
+            not isinstance(a.get("texto"), str)
+            or a.get("imagem")
+            for a in alternativas
+        )
+    ):
+        raise ValueError(
+            "Extracao da objetiva 33 mudou. "
+            "Revisar antes de corrigir."
+        )
+
+    correcoes_afirmacoes = {
+        "\n\n| A proteção da informação":
+            "\n\nI. A proteção da informação",
+        "\n\nIl. A proteção da informação":
+            "\n\nII. A proteção da informação",
+        "\n\nIl. A presença de funcionários":
+            "\n\nIII. A presença de funcionários",
+        "\n\nIv. Os ataques cibernéticos":
+            "\n\nIV. Os ataques cibernéticos",
+    }
+
+    for original, corrigido in correcoes_afirmacoes.items():
+        if texto.count(original) != 1:
+            raise ValueError(
+                "Marcador de afirmacao nao encontrado "
+                "de forma unica na objetiva 33."
+            )
+
+        texto = texto.replace(original, corrigido, 1)
+
+    questao_33["texto"] = texto
+
+    alternativas_corrigidas = [
+        "II, apenas.",
+        "I e III, apenas.",
+        "II e IV, apenas.",
+        "I, III e IV, apenas.",
+        "I, II, III e IV.",
+    ]
+
+    for alternativa, texto_corrigido in zip(
+        alternativas, alternativas_corrigidas
+    ):
+        alternativa["texto"] = texto_corrigido
+
+    return questao_33
+
+def corrigir_objetiva_34_2017(questao_34):
+    """Corrige a objetiva 34 com base na pagina 34 do PDF."""
+    texto = questao_34.get("texto", "")
+    alternativas = questao_34.get("alternativas", [])
+
+    if (
+        questao_34.get("tipo_questao") != "objetiva"
+        or questao_34.get("numero_questao") != 34
+        or questao_34.get("origem", {}).get("pagina") != 34
+        or not isinstance(texto, str)
+        or "otermocluster" not in texto
+        or "STALLINGS, W." not in texto
+        or len(alternativas) != 5
+        or [a.get("letra") for a in alternativas] != list("ABCDE")
+        or any(
+            not isinstance(a.get("texto"), str)
+            or a.get("imagem")
+            for a in alternativas
+        )
+    ):
+        raise ValueError(
+            "Extracao da objetiva 34 mudou. "
+            "Revisar antes de corrigir."
+        )
+
+    correcoes = {
+        "otermocluster": "o termo cluster",
+        "\n\n|. Uma falha": "\n\nI. Uma falha",
+        "\n\nIl. A interligação": "\n\nII. A interligação",
+        "\n\nHI. A escalabilidade": "\n\nIII. A escalabilidade",
+    }
+
+    for original, corrigido in correcoes.items():
+        if texto.count(original) != 1:
+            raise ValueError(
+                "Trecho da objetiva 34 nao encontrado "
+                "de forma unica: " + repr(original)
+            )
+
+        texto = texto.replace(original, corrigido, 1)
+
+    questao_34["texto"] = texto
+
+    alternativas_corrigidas = [
+        "I e III.",
+        "II e IV.",
+        "III e IV.",
+        "I, II e III.",
+        "I, II e IV.",
+    ]
+
+    for alternativa, texto_corrigido in zip(
+        alternativas, alternativas_corrigidas
+    ):
+        alternativa["texto"] = texto_corrigido
+
+    return questao_34
+
+
 def main(
     executavel_tesseract=(
         r"C:\Program Files\Tesseract-OCR\tesseract.exe"
@@ -1557,6 +2229,271 @@ def main(
                 and item["numero_questao"] == 20
             )
         ]
+    # Corrige a codificacao da objetiva 22 apos a extracao.
+    questoes_22 = [
+        item for item in extraidas
+        if item.get("tipo_questao") == "objetiva"
+        and item.get("numero_questao") == 22
+    ]
+    if len(questoes_22) == 1:
+        questao_22 = questoes_22[0]
+        texto_ocr_22 = questao_22.get("texto", "")
+        if "\u019a" in texto_ocr_22:
+            alternativas_22 = questao_22["alternativas"]
+            if (
+                questao_22["origem"]["pagina"] != 27
+                or "hosts" not in texto_ocr_22
+                or len(alternativas_22) != 5
+                or [
+                    a["letra"] for a in alternativas_22
+                ] != list("ABCDE")
+                or any(
+                    "\u019a" not in a.get("texto", "")
+                    or a.get("imagem")
+                    for a in alternativas_22
+                )
+            ):
+                raise ValueError(
+                    "Extracao da objetiva 22 mudou. "
+                    "Revisar antes de corrigir."
+                )
+            questao_22["texto"] = (
+                "A tend\u00eancia atual de desenvolver "
+                "aplica\u00e7\u00f5es que possam ser utilizadas "
+                "em nuvem otimiza o desempenho de "
+                "m\u00e1quinas locais, munidas de poucos "
+                "recursos computacionais, em uma rede "
+                "e garante a possibilidade desses "
+                "computadores utilizarem outros recursos "
+                "computacionais de maior desempenho, "
+                "bem como a inser\u00e7\u00e3o de novos hosts "
+                "neste ambiente computacional, sem "
+                "comprometimento do sistema como um todo."
+                "\n\n"
+                "Esse cen\u00e1rio pressup\u00f5e a "
+                "utiliza\u00e7\u00e3o de sistema "
+                "operacional com"
+            )
+            textos_corrigidos_22 = [
+                "arquitetura monol\u00edtica.",
+                "arquiteturas em camadas.",
+                "arquitetura monocamadas.",
+                "arquiteturas cliente-servidor.",
+                "arquiteturas de m\u00e1quinas virtuais.",
+            ]
+            for alternativa, texto_corrigido in zip(
+                alternativas_22,
+                textos_corrigidos_22,
+            ):
+                alternativa["texto"] = texto_corrigido
+    questoes_23 = [
+        (indice, item)
+        for indice, item in enumerate(extraidas)
+        if item.get("tipo_questao") == "objetiva"
+        and item.get("numero_questao") == 23
+    ]
+    if len(questoes_23) == 1:
+        indice_23, questao_23 = questoes_23[0]
+        if questao_23.get("origem", {}).get("pagina") == 28:
+            if "Tabela1" not in questao_23.get("texto", ""):
+                raise ValueError(
+                    "Texto da objetiva 23 mudou. Revisar."
+                )
+            extraidas[indice_23] = corrigir_objetiva_23_2017(
+                questao=questao_23,
+                caminho_pdf=PDF,
+                pasta_saida=IMAGENS,
+            )
+    # Recupera a objetiva 24 com base na pagina 29 da prova.
+    questoes_24 = [
+        item for item in extraidas
+        if item.get("tipo_questao") == "objetiva"
+        and item.get("numero_questao") == 24
+    ]
+    if len(questoes_24) > 1:
+        raise ValueError(
+            "Objetiva 24 encontrada mais de uma vez."
+        )
+    if len(questoes_24) == 1 and (
+        questoes_24[0].get("origem", {}).get("pagina") == 29
+    ):
+        corrigir_objetiva_24_2017(questoes_24[0])
+
+    # Corrige residuo de OCR na alternativa E da objetiva 25.
+    questoes_25 = [
+        questao for questao in extraidas
+        if questao.get("tipo_questao") == "objetiva"
+        and questao.get("numero_questao") == 25
+    ]
+
+    if len(questoes_25) != 1:
+        raise ValueError(
+            "Objetiva 25 nao encontrada de forma unica."
+        )
+
+    questao_25 = questoes_25[0]
+    alternativas_25 = questao_25.get("alternativas", [])
+
+    if (
+        questao_25.get("origem", {}).get("pagina") != 29
+        or len(alternativas_25) != 5
+        or [a.get("letra") for a in alternativas_25] != list("ABCDE")
+        or alternativas_25[4].get("texto")
+        != "Calcular a faixa de crédito de cliente. alia."
+    ):
+        raise ValueError(
+            "Extracao da objetiva 25 mudou. "
+            "Revisar antes de corrigir."
+        )
+
+    alternativas_25[4]["texto"] = (
+        "Calcular a faixa de crédito de cliente."
+    )
+
+    # Recupera a objetiva 26 com base no PDF original.
+    questoes_26 = [
+        questao for questao in extraidas
+        if questao.get("tipo_questao") == "objetiva"
+        and questao.get("numero_questao") == 26
+    ]
+
+    if len(questoes_26) != 1:
+        raise ValueError(
+            "Objetiva 26 nao encontrada de forma unica."
+        )
+
+    corrigir_objetiva_26_2017(questoes_26[0])
+
+    # Recupera a objetiva 27 com base no PDF original.
+    questoes_27 = [
+        questao for questao in extraidas
+        if questao.get("tipo_questao") == "objetiva"
+        and questao.get("numero_questao") == 27
+    ]
+
+    if len(questoes_27) != 1:
+        raise ValueError(
+            "Objetiva 27 nao encontrada de forma unica."
+        )
+
+    corrigir_objetiva_27_2017(questoes_27[0])
+
+    # Corrige caractere indevido na objetiva 28.
+    questoes_28 = [
+        questao for questao in extraidas
+        if questao.get("tipo_questao") == "objetiva"
+        and questao.get("numero_questao") == 28
+    ]
+
+    if len(questoes_28) != 1:
+        raise ValueError(
+            "Objetiva 28 nao encontrada de forma unica."
+        )
+
+    questao_28 = questoes_28[0]
+    texto_28 = questao_28.get("texto", "")
+
+    if (
+        questao_28.get("origem", {}).get("pagina") != 31
+        or not isinstance(texto_28, str)
+        or texto_28.count("atrasou O projeto") != 1
+        or len(questao_28.get("alternativas", [])) != 5
+    ):
+        raise ValueError(
+            "Extracao da objetiva 28 mudou. "
+            "Revisar antes de corrigir."
+        )
+
+    questao_28["texto"] = texto_28.replace(
+        "atrasou O projeto",
+        "atrasou o projeto",
+        1,
+    )
+
+    # Recupera a objetiva 29 com base no PDF original.
+    questoes_29 = [
+        questao for questao in extraidas
+        if questao.get("tipo_questao") == "objetiva"
+        and questao.get("numero_questao") == 29
+    ]
+
+    if len(questoes_29) != 1:
+        raise ValueError(
+            "Objetiva 29 nao encontrada de forma unica."
+        )
+
+    corrigir_objetiva_29_2017(questoes_29[0])
+
+    # Recupera a objetiva 30 com base no PDF original.
+    questoes_30 = [
+        questao for questao in extraidas
+        if questao.get("tipo_questao") == "objetiva"
+        and questao.get("numero_questao") == 30
+    ]
+
+    if len(questoes_30) != 1:
+        raise ValueError(
+            "Objetiva 30 nao encontrada de forma unica."
+        )
+
+    corrigir_objetiva_30_2017(questoes_30[0])
+
+    # Recupera a objetiva 31 com base no PDF original.
+    questoes_31 = [
+        questao for questao in extraidas
+        if questao.get("tipo_questao") == "objetiva"
+        and questao.get("numero_questao") == 31
+    ]
+
+    if len(questoes_31) != 1:
+        raise ValueError(
+            "Objetiva 31 nao encontrada de forma unica."
+        )
+
+    corrigir_objetiva_31_2017(questoes_31[0])
+
+    # Recupera a objetiva 32 com base no PDF original.
+    questoes_32 = [
+        questao for questao in extraidas
+        if questao.get("tipo_questao") == "objetiva"
+        and questao.get("numero_questao") == 32
+    ]
+
+    if len(questoes_32) != 1:
+        raise ValueError(
+            "Objetiva 32 nao encontrada de forma unica."
+        )
+
+    corrigir_objetiva_32_2017(questoes_32[0])
+
+    # Recupera a objetiva 33 com base no PDF original.
+    questoes_33 = [
+        questao for questao in extraidas
+        if questao.get("tipo_questao") == "objetiva"
+        and questao.get("numero_questao") == 33
+    ]
+
+    if len(questoes_33) != 1:
+        raise ValueError(
+            "Objetiva 33 nao encontrada de forma unica."
+        )
+
+    corrigir_objetiva_33_2017(questoes_33[0])
+
+    # Recupera a objetiva 34 com base no PDF original.
+    questoes_34 = [
+        questao for questao in extraidas
+        if questao.get("tipo_questao") == "objetiva"
+        and questao.get("numero_questao") == 34
+    ]
+
+    if len(questoes_34) != 1:
+        raise ValueError(
+            "Objetiva 34 nao encontrada de forma unica."
+        )
+
+    corrigir_objetiva_34_2017(questoes_34[0])
+
     if falhas or revisar or len(extraidas) != 40:
         detalhes = [
             f"{item['tipo_questao']} "

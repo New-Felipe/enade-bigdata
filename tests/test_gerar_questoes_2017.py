@@ -1,6 +1,6 @@
 """Testes do gerador intermediario ENADE 2017."""
 import unittest
-from unittest.mock import patch
+from unittest.mock import DEFAULT, patch
 from extractor.gerar_questoes_2017 import main
 MODULO = "extractor.gerar_questoes_2017"
 class TestGerarQuestoes2017(unittest.TestCase):
@@ -17,7 +17,34 @@ class TestGerarQuestoes2017(unittest.TestCase):
             for n in range(1, 41)
         ]
         extraidas = [
-            {"numero_questao": n}
+            {
+                "numero_questao": n,
+                "tipo_questao": "objetiva",
+                "origem": {
+                    "pagina": (
+                        29 if n == 25
+                        else 31 if n == 28
+                        else 1
+                    )
+                },
+                "texto": (
+                    "O cronograma atrasou O projeto."
+                    if n == 28
+                    else "Texto simulado."
+                ),
+                "alternativas": [
+                    {
+                        "letra": letra,
+                        "texto": (
+                            "Calcular a faixa de cr\u00e9dito "
+                            "de cliente. alia."
+                            if n == 25 and letra == "E"
+                            else "Alternativa simulada."
+                        ),
+                    }
+                    for letra in "ABCDE"
+                ],
+            }
             for n in range(1, quantidade + 1)
         ]
         with (
@@ -41,6 +68,13 @@ class TestGerarQuestoes2017(unittest.TestCase):
                     "revisar": [],
                 },
             ) as extrair,
+            patch.multiple(
+                MODULO,
+                **{
+                    f"corrigir_objetiva_{numero}_2017": DEFAULT
+                    for numero in (26, 27, 29, 30, 31, 32, 33, 34)
+                },
+            ),
             patch(
                 f"{MODULO}.salvar_questoes_json",
                 return_value=[],
@@ -92,6 +126,29 @@ class TestGerarQuestoes2017(unittest.TestCase):
             }
             for numero in range(1, 41)
         ]
+                # Simula a extracao original da objetiva 25.
+        extraidas[24]["origem"]["pagina"] = 29
+        extraidas[24]["alternativas"] = [
+            {
+                "letra": letra,
+                "texto": (
+                    "Calcular a faixa de cr\u00e9dito de cliente. alia."
+                    if letra == "E"
+                    else "Alternativa simulada."
+                ),
+            }
+            for letra in "ABCDE"
+        ]
+
+        # Simula a extracao original da objetiva 28.
+        extraidas[27]["origem"]["pagina"] = 31
+        extraidas[27]["texto"] = (
+            "O cronograma atrasou O projeto."
+        )
+        extraidas[27]["alternativas"] = [
+            {"letra": letra, "texto": "Alternativa simulada."}
+            for letra in "ABCDE"
+        ]
         alternativas_visuais = [
             {
                 "letra": letra,
@@ -132,6 +189,13 @@ class TestGerarQuestoes2017(unittest.TestCase):
                 f"{MODULO}.recuperar_alternativas_visuais_duas_colunas",
                 return_value=alternativas_visuais,
             ) as recuperar,
+            patch.multiple(
+                MODULO,
+                **{
+                    f"corrigir_objetiva_{numero}_2017": DEFAULT
+                    for numero in (26, 27, 29, 30, 31, 32, 33, 34)
+                },
+            ),
             patch(
                 f"{MODULO}.salvar_questoes_json",
             ) as salvar,
@@ -228,7 +292,7 @@ class TestGerarQuestoes2017(unittest.TestCase):
             saida.getvalue(),
         )
         self.assertIn(
-            "Imagens verificadas: 17",
+            "Imagens verificadas: 18",
             saida.getvalue(),
         )
         self.assertIn(
