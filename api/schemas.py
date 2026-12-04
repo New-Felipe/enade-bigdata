@@ -1,8 +1,17 @@
 """Modelos Pydantic e exemplos OpenAPI da API REST ENADE Big Data."""
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
+
+TextoNaoVazio = Annotated[str, StringConstraints(min_length=1, pattern=r"\S")]
 
 EXEMPLO_QUESTAO_OBJETIVA: dict = {
     "id": "enade-sistemas-de-informacao-2023-ce-obj-q01",
@@ -77,6 +86,56 @@ EXEMPLO_QUESTAO_DISCURSIVA: dict = {
     },
 }
 
+EXEMPLO_QUESTAO_COM_IMAGENS: dict = {
+    "id": "enade-sistemas-de-informacao-2021-ce-obj-q33",
+    "area": "Computação",
+    "curso": "Sistemas de Informação",
+    "ano": 2021,
+    "numero_questao": 33,
+    "tipo_conteudo": "CE",
+    "tipo_questao": "objetiva",
+    "enunciado": (
+        "Considere a tabela hash e o pseudocódigo apresentados no enunciado "
+        "para inserção das chaves indicadas."
+    ),
+    "imagens_enunciado": [
+        "imagens/enade-2021-ce-obj-q33-enunciado.png",
+    ],
+    "alternativas": [
+        {
+            "letra": "A",
+            "imagem": "imagens/questao_33_A.png",
+        },
+        {
+            "letra": "B",
+            "imagem": "imagens/questao_33_B.png",
+        },
+        {
+            "letra": "C",
+            "texto": "Diagrama com lista encadeada na posição 3.",
+            "imagem": "imagens/questao_33_C.png",
+        },
+        {
+            "letra": "D",
+            "imagem": "imagens/questao_33_D.png",
+        },
+        {
+            "letra": "E",
+            "texto": "Nenhuma das configurações anteriores.",
+        },
+    ],
+    "gabarito": None,
+    "anulada": True,
+    "objetos_conhecimento": ["Estruturas de Dados"],
+    "competencias": [
+        "Analisar o comportamento de tabelas de dispersão."
+    ],
+    "origem": {
+        "arquivo": "enade_2021_sistemas_de_informacao_prova.pdf",
+        "pagina": 36,
+    },
+}
+
 EXEMPLO_BUSCA_QUESTOES: dict = {
     "total": 1,
     "quantidade": 1,
@@ -147,15 +206,55 @@ class ErroResponse(BaseModel):
 
 
 class AlternativaSchema(BaseModel):
-    """Alternativa de uma questão objetiva do ENADE."""
+    """Alternativa de uma questão objetiva do ENADE (texto, imagem ou ambos)."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "letra": "A",
+                    "texto": "Alternativa textual.",
+                },
+                {
+                    "letra": "B",
+                    "imagem": "imagens/questao_33_B.png",
+                },
+                {
+                    "letra": "C",
+                    "texto": "Observe a imagem.",
+                    "imagem": "imagens/questao_33_C.png",
+                },
+            ]
+        }
+    )
 
     letra: Literal["A", "B", "C", "D", "E"] = Field(
         description="Letra identificadora da alternativa."
     )
-    texto: str = Field(
-        min_length=1,
-        description="Texto completo da alternativa.",
+    texto: TextoNaoVazio | None = Field(
+        default=None,
+        exclude_if=lambda valor: valor is None,
+        description=(
+            "Texto da alternativa, quando existente (omitido na resposta "
+            "para alternativas exclusivamente gráficas)."
+        ),
     )
+    imagem: TextoNaoVazio | None = Field(
+        default=None,
+        exclude_if=lambda valor: valor is None,
+        description=(
+            "Caminho relativo da imagem da alternativa, quando existente "
+            "(omitido na resposta quando não aplicável)."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def validar_conteudo_obrigatorio(self) -> "AlternativaSchema":
+        if self.texto is None and self.imagem is None:
+            raise ValueError(
+                "A alternativa deve conter ao menos 'texto' ou 'imagem' válidos."
+            )
+        return self
 
 
 class OrigemSchema(BaseModel):
@@ -207,8 +306,20 @@ class QuestaoSchema(BaseModel):
         ),
     )
     enunciado: str = Field(description="Enunciado principal da questão.")
+    imagens_enunciado: list[TextoNaoVazio] | None = Field(
+        default=None,
+        min_length=1,
+        exclude_if=lambda valor: valor is None,
+        description=(
+            "Caminhos relativos das imagens associadas ao enunciado, "
+            "omitido na resposta quando não existente."
+        ),
+    )
     alternativas: list[AlternativaSchema] = Field(
-        description="Lista de alternativas (vazia em questões discursivas)."
+        description=(
+            "Lista de alternativas com texto, imagem ou ambos "
+            "(vazia em questões discursivas)."
+        )
     )
     gabarito: Literal["A", "B", "C", "D", "E"] | None = Field(
         default=None,
@@ -226,6 +337,17 @@ class QuestaoSchema(BaseModel):
     origem: OrigemSchema = Field(
         description="Rastreabilidade do arquivo e página do PDF de origem."
     )
+
+    @field_validator("imagens_enunciado")
+    @classmethod
+    def validar_imagens_enunciado_unicas(
+        cls, valor: list[str] | None
+    ) -> list[str] | None:
+        if valor is not None and len(set(valor)) != len(valor):
+            raise ValueError(
+                "As referências em 'imagens_enunciado' não podem conter duplicatas."
+            )
+        return valor
 
 
 class FiltrosBuscaResponse(BaseModel):

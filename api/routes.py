@@ -14,6 +14,7 @@ from api.schemas import (
     BuscaQuestoesResponse,
     EXEMPLO_BUSCA_QUESTOES,
     EXEMPLO_ESTATISTICAS,
+    EXEMPLO_QUESTAO_COM_IMAGENS,
     EXEMPLO_QUESTAO_DISCURSIVA,
     EXEMPLO_QUESTAO_OBJETIVA,
     ErroResponse,
@@ -250,6 +251,10 @@ def listar_questoes(
                         "discursiva": {
                             "summary": "Questão discursiva sem alternativas",
                             "value": EXEMPLO_QUESTAO_DISCURSIVA,
+                        },
+                        "com_imagens": {
+                            "summary": "Questão com imagens no enunciado e alternativas gráficas/mistas",
+                            "value": EXEMPLO_QUESTAO_COM_IMAGENS,
                         },
                     }
                 }

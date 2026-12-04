@@ -15,6 +15,7 @@ from elastic_transport import (
 from elasticsearch.exceptions import ApiError, NotFoundError
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
+from pydantic import ValidationError
 
 from api.config import (
     DEFAULT_ELASTICSEARCH_MAX_RETRIES,
@@ -25,6 +26,7 @@ from api.config import (
     sanitizar_url,
 )
 from api.main import criar_app
+from api.schemas import AlternativaSchema, QuestaoSchema
 from consumer.indexacao import INDICE_QUESTOES
 from scripts.validar_modelo import validar_documento
 
@@ -451,6 +453,357 @@ class TestAPIEnade(unittest.TestCase):
         for item in resultados:
             self.assertEqual(validar_documento(validador, item["questao"]), [])
 
+    # ------------------------------------------------------------------
+    # Imagens no enunciado e alternativas gráficas/mistas (PR #57 / #58)
+    # ------------------------------------------------------------------
+
+    def _criar_questao_33_2021_grafica(self) -> dict:
+        return {
+            "id": "enade-sistemas-de-informacao-2021-ce-obj-q33",
+            "area": "Computação",
+            "curso": "Sistemas de Informação",
+            "ano": 2021,
+            "numero_questao": 33,
+            "tipo_conteudo": "CE",
+            "tipo_questao": "objetiva",
+            "enunciado": (
+                "Considere a tabela hash construída a partir da sequência de "
+                "operações insere(17, 9)."
+            ),
+            "alternativas": [
+                {"letra": letra, "imagem": f"imagens/questao_33_{letra}.png"}
+                for letra in "ABCDE"
+            ],
+            "gabarito": None,
+            "anulada": True,
+            "objetos_conhecimento": [],
+            "competencias": [],
+            "origem": {
+                "arquivo": "enade_2021_sistemas_de_informacao_prova.pdf",
+                "pagina": 36,
+            },
+        }
+
+    def _criar_questao_com_imagens_e_alternativas_mistas(self) -> dict:
+        return {
+            "id": "enade-formacao-geral-2017-fg-obj-q04",
+            "area": "Formação Geral",
+            "curso": "Formação Geral",
+            "ano": 2017,
+            "numero_questao": 4,
+            "tipo_conteudo": "FG",
+            "tipo_questao": "objetiva",
+            "enunciado": (
+                "Analise a tirinha e o infográfico apresentados para responder."
+            ),
+            "imagens_enunciado": [
+                "imagens/questao_04_tirinha.png",
+                "imagens/questao_04_complemento.png",
+            ],
+            "alternativas": [
+                {"letra": "A", "texto": "Alternativa textual."},
+                {"letra": "B", "imagem": "imagens/questao_04_B.png"},
+                {
+                    "letra": "C",
+                    "texto": "Observe a imagem.",
+                    "imagem": "imagens/questao_04_C.png",
+                },
+                {"letra": "D", "texto": "Quarta alternativa textual."},
+                {"letra": "E", "texto": "Quinta alternativa textual."},
+            ],
+            "gabarito": "B",
+            "anulada": False,
+            "objetos_conhecimento": [],
+            "competencias": [],
+            "origem": {
+                "arquivo": "enade_2017_sistemas_de_informacao_prova.pdf",
+                "pagina": 8,
+            },
+        }
+
+    def test_alternativa_schema_aceita_texto_imagem_e_ambos_omitindo_ausentes(self):
+        somente_texto = AlternativaSchema.model_validate(
+            {"letra": "A", "texto": "Alternativa textual."}
+        )
+        self.assertEqual(
+            somente_texto.model_dump(),
+            {"letra": "A", "texto": "Alternativa textual."},
+        )
+        self.assertNotIn("imagem", somente_texto.model_dump())
+
+        somente_imagem = AlternativaSchema.model_validate(
+            {"letra": "B", "imagem": "imagens/questao_33_B.png"}
+        )
+        self.assertEqual(
+            somente_imagem.model_dump(),
+            {"letra": "B", "imagem": "imagens/questao_33_B.png"},
+        )
+        self.assertNotIn("texto", somente_imagem.model_dump())
+
+        mista = AlternativaSchema.model_validate(
+            {
+                "letra": "C",
+                "texto": "Observe a imagem.",
+                "imagem": "imagens/questao_33_C.png",
+            }
+        )
+        self.assertEqual(
+            mista.model_dump(),
+            {
+                "letra": "C",
+                "texto": "Observe a imagem.",
+                "imagem": "imagens/questao_33_C.png",
+            },
+        )
+
+    def test_schemas_rejeitam_alternativas_e_imagens_enunciado_invalidos(self):
+        alternativas_invalidas = [
+            ("sem texto e sem imagem", {"letra": "D"}),
+            ("texto e imagem nulos", {"letra": "D", "texto": None, "imagem": None}),
+            ("texto vazio", {"letra": "A", "texto": ""}),
+            ("texto somente espacos", {"letra": "A", "texto": "   \t\n "}),
+            ("imagem vazia", {"letra": "B", "imagem": ""}),
+            ("imagem somente espacos", {"letra": "B", "imagem": "   "}),
+            (
+                "texto vazio com imagem valida",
+                {"letra": "C", "texto": "", "imagem": "imagens/q33_C.png"},
+            ),
+            (
+                "texto espacos com imagem valida",
+                {"letra": "C", "texto": "   ", "imagem": "imagens/q33_C.png"},
+            ),
+            (
+                "imagem vazia com texto valido",
+                {"letra": "C", "texto": "Valido.", "imagem": ""},
+            ),
+            (
+                "imagem espacos com texto valido",
+                {"letra": "C", "texto": "Valido.", "imagem": "  \n "},
+            ),
+            ("texto tipo invalido int", {"letra": "A", "texto": 123}),
+            ("imagem tipo invalido int", {"letra": "B", "imagem": 456}),
+            ("texto tipo invalido lista", {"letra": "A", "texto": ["abc"]}),
+            ("imagem tipo invalido bool", {"letra": "B", "imagem": True}),
+        ]
+
+        for nome, payload in alternativas_invalidas:
+            with self.subTest(alternativa_invalida=nome):
+                with self.assertRaises(ValidationError):
+                    AlternativaSchema.model_validate(payload)
+
+        base_questao = copy.deepcopy(self.questao_objetiva)
+        imagens_invalidas = [
+            ("lista vazia", []),
+            ("item vazio", [""]),
+            ("item somente espacos", ["   \t "]),
+            (
+                "duplicadas",
+                ["imagens/questao_04.png", "imagens/questao_04.png"],
+            ),
+            ("tipo string em vez de lista", "imagens/questao_04.png"),
+            ("tipo int na lista", [123]),
+            ("tipo none na lista", [None]),
+            ("tipo int", 42),
+        ]
+
+        for nome, valor in imagens_invalidas:
+            with self.subTest(imagens_enunciado_invalido=nome):
+                doc = copy.deepcopy(base_questao)
+                doc["imagens_enunciado"] = valor
+                with self.assertRaises(ValidationError):
+                    QuestaoSchema.model_validate(doc)
+
+    def test_obter_questao_por_id_preserva_imagens_enunciado_e_tres_formatos_alternativa(
+        self,
+    ):
+        questao_mista = self._criar_questao_com_imagens_e_alternativas_mistas()
+        self.cliente_es.get.return_value = {
+            "_index": INDICE_QUESTOES,
+            "_id": questao_mista["id"],
+            "_version": 2,
+            "found": True,
+            "_source": copy.deepcopy(questao_mista),
+        }
+
+        resposta = self.client.get(f"/api/questoes/{questao_mista['id']}")
+
+        self.assertEqual(resposta.status_code, 200)
+        dados = resposta.json()
+        self.assertEqual(
+            dados["imagens_enunciado"],
+            [
+                "imagens/questao_04_tirinha.png",
+                "imagens/questao_04_complemento.png",
+            ],
+        )
+        self.assertNotIn("texto_base", dados)
+        self.assertNotIn("_index", dados)
+        self.assertNotIn("_source", dados)
+        self.assertNotIn("_version", dados)
+
+        alts = dados["alternativas"]
+        self.assertEqual(alts[0], {"letra": "A", "texto": "Alternativa textual."})
+        self.assertNotIn("imagem", alts[0])
+        self.assertEqual(
+            alts[1], {"letra": "B", "imagem": "imagens/questao_04_B.png"}
+        )
+        self.assertNotIn("texto", alts[1])
+        self.assertEqual(
+            alts[2],
+            {
+                "letra": "C",
+                "texto": "Observe a imagem.",
+                "imagem": "imagens/questao_04_C.png",
+            },
+        )
+
+    def test_obter_questao_33_enade_2021_alternativas_graficas_e_anulada(self):
+        questao_33 = self._criar_questao_33_2021_grafica()
+        self.cliente_es.get.return_value = {
+            "_index": INDICE_QUESTOES,
+            "_id": questao_33["id"],
+            "found": True,
+            "_source": copy.deepcopy(questao_33),
+        }
+
+        resposta = self.client.get(f"/api/questoes/{questao_33['id']}")
+
+        self.assertEqual(resposta.status_code, 200)
+        dados = resposta.json()
+        self.assertEqual(dados["id"], questao_33["id"])
+        self.assertTrue(dados["anulada"])
+        self.assertIn("gabarito", dados)
+        self.assertIsNone(dados["gabarito"])
+        self.assertNotIn("imagens_enunciado", dados)
+        self.assertNotIn("texto_base", dados)
+        self.assertNotIn("_index", dados)
+        self.assertNotIn("_source", dados)
+
+        self.assertEqual(len(dados["alternativas"]), 5)
+        for letra, alternativa in zip("ABCDE", dados["alternativas"]):
+            self.assertEqual(
+                alternativa,
+                {"letra": letra, "imagem": f"imagens/questao_33_{letra}.png"},
+            )
+            self.assertNotIn("texto", alternativa)
+
+    def test_buscar_questoes_mistas_preserva_imagens_alternativas_score_e_highlight(
+        self,
+    ):
+        questao_textual = copy.deepcopy(self.questao_objetiva)
+        questao_com_imagens = self._criar_questao_com_imagens_e_alternativas_mistas()
+        questao_33_grafica = self._criar_questao_33_2021_grafica()
+
+        self.cliente_es.search.return_value = {
+            "took": 5,
+            "timed_out": False,
+            "hits": {
+                "total": {"value": 3, "relation": "eq"},
+                "hits": [
+                    {
+                        "_index": INDICE_QUESTOES,
+                        "_id": questao_textual["id"],
+                        "_score": 1.5,
+                        "_source": questao_textual,
+                        "highlight": {
+                            "enunciado": ["<em>banco</em> de dados."]
+                        },
+                    },
+                    {
+                        "_index": INDICE_QUESTOES,
+                        "_id": questao_com_imagens["id"],
+                        "_score": 1.2,
+                        "_source": questao_com_imagens,
+                        "highlight": {
+                            "enunciado": ["Analise a <em>tirinha</em>."]
+                        },
+                    },
+                    {
+                        "_index": INDICE_QUESTOES,
+                        "_id": questao_33_grafica["id"],
+                        "_score": 0.9,
+                        "_source": questao_33_grafica,
+                        "highlight": {
+                            "enunciado": ["Considere a <em>tabela</em> hash."]
+                        },
+                    },
+                ],
+            },
+        }
+
+        resposta = self.client.get("/api/questoes", params={"termo": "tabela"})
+
+        self.assertEqual(resposta.status_code, 200)
+        dados = resposta.json()
+        self.assertEqual(dados["total"], 3)
+        self.assertEqual(dados["quantidade"], 3)
+
+        resultados = dados["resultados"]
+        self.assertEqual(len(resultados), 3)
+
+        # 1. Questão textual: omite imagens_enunciado e alternativa.imagem
+        item_textual = resultados[0]
+        self.assertAlmostEqual(item_textual["score"], 1.5)
+        self.assertEqual(
+            item_textual["highlight"],
+            {"enunciado": ["<em>banco</em> de dados."]},
+        )
+        self.assertNotIn("imagens_enunciado", item_textual["questao"])
+        for alt in item_textual["questao"]["alternativas"]:
+            self.assertIn("texto", alt)
+            self.assertNotIn("imagem", alt)
+
+        # 2. Questão com imagens no enunciado e alternativas mistas
+        item_imagens = resultados[1]
+        self.assertAlmostEqual(item_imagens["score"], 1.2)
+        self.assertEqual(
+            item_imagens["highlight"],
+            {"enunciado": ["Analise a <em>tirinha</em>."]},
+        )
+        self.assertEqual(
+            item_imagens["questao"]["imagens_enunciado"],
+            [
+                "imagens/questao_04_tirinha.png",
+                "imagens/questao_04_complemento.png",
+            ],
+        )
+        alts_mistas = item_imagens["questao"]["alternativas"]
+        self.assertEqual(
+            alts_mistas[0], {"letra": "A", "texto": "Alternativa textual."}
+        )
+        self.assertEqual(
+            alts_mistas[1],
+            {"letra": "B", "imagem": "imagens/questao_04_B.png"},
+        )
+        self.assertEqual(
+            alts_mistas[2],
+            {
+                "letra": "C",
+                "texto": "Observe a imagem.",
+                "imagem": "imagens/questao_04_C.png",
+            },
+        )
+
+        # 3. Questão 33 exclusivamente gráfica e anulada
+        item_grafica = resultados[2]
+        self.assertAlmostEqual(item_grafica["score"], 0.9)
+        self.assertEqual(
+            item_grafica["highlight"],
+            {"enunciado": ["Considere a <em>tabela</em> hash."]},
+        )
+        q33 = item_grafica["questao"]
+        self.assertNotIn("imagens_enunciado", q33)
+        self.assertTrue(q33["anulada"])
+        self.assertIn("gabarito", q33)
+        self.assertIsNone(q33["gabarito"])
+        self.assertEqual(len(q33["alternativas"]), 5)
+        for letra, alt in zip("ABCDE", q33["alternativas"]):
+            self.assertEqual(
+                alt,
+                {"letra": letra, "imagem": f"imagens/questao_33_{letra}.png"},
+            )
+            self.assertNotIn("texto", alt)
+
     def test_obter_questao_inexistente_retorna_404(self):
         self.cliente_es.get.side_effect = _criar_not_found_error()
 
@@ -695,6 +1048,27 @@ class TestAPIEnade(unittest.TestCase):
             validar_documento(validador, exemplos_por_id["discursiva"]["value"]),
             [],
         )
+
+        self.assertIn("com_imagens", exemplos_por_id)
+        exemplo_com_imagens = exemplos_por_id["com_imagens"]["value"]
+        self.assertIn("imagens_enunciado", exemplo_com_imagens)
+        self.assertIn("gabarito", exemplo_com_imagens)
+        self.assertIsNone(exemplo_com_imagens["gabarito"])
+        self.assertTrue(exemplo_com_imagens["anulada"])
+        self.assertEqual(
+            QuestaoSchema.model_validate(exemplo_com_imagens).model_dump(),
+            exemplo_com_imagens,
+        )
+
+        alt_schema = spec["components"]["schemas"]["AlternativaSchema"]
+        self.assertIn("texto", alt_schema["properties"])
+        self.assertIn("imagem", alt_schema["properties"])
+        self.assertEqual(alt_schema["required"], ["letra"])
+        self.assertEqual(len(alt_schema.get("examples", [])), 3)
+
+        questao_schema = spec["components"]["schemas"]["QuestaoSchema"]
+        self.assertIn("imagens_enunciado", questao_schema["properties"])
+        self.assertNotIn("imagens_enunciado", questao_schema["required"])
 
         for rota_consulta in (
             "/api/questoes",

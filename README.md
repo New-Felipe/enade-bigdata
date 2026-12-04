@@ -630,9 +630,9 @@ Cenários cobertos:
 5. Recuperação por ID para questões objetivas e discursivas, e retorno HTTP 404 para IDs inexistentes.
 6. Agregações estatísticas válidas e com índice vazio.
 7. Indisponibilidade do Elasticsearch, índice ausente e erro interno inesperado (HTTP 503 e 500) sem vazamento de detalhes internos.
-8. Compatibilidade com `ObjectApiResponse`, ciclo de vida (`lifespan`), configurações por variáveis de ambiente (incluindo rejeição de timeouts não finitos), sanitização de URL, conformidade da serialização de `texto_base` e `gabarito` com o JSON Schema canônico e validação dos exemplos OpenAPI.
+8. Compatibilidade com `ObjectApiResponse`, ciclo de vida (`lifespan`), configurações por variáveis de ambiente (incluindo rejeição de timeouts não finitos), sanitização de URL, preservação de `imagens_enunciado` e alternativas textuais, exclusivamente gráficas ou mistas, conformidade da serialização com o JSON Schema canônico e validação dos exemplos OpenAPI.
 
-**Resultado: 26 testes automatizados da API aprovados.**
+**Resultado: 31 testes automatizados da API aprovados.**
 
 ### Executar todos os testes
 
@@ -640,7 +640,7 @@ Cenários cobertos:
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-**Resultado da suíte completa (`tests/`): 48 testes executados, 48 aprovados (19 de Kafka, 3 de consultas Elasticsearch e 26 da API REST).**
+**Resultado da suíte completa (`tests/`): 53 testes executados, 53 aprovados (19 de Kafka, 3 de consultas Elasticsearch e 31 da API REST).**
 
 Também foram realizados testes funcionais com Kafka e Elasticsearch reais,
 incluindo indexação, consultas, filtros, agregações, prevenção de documentos

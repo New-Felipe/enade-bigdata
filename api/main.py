@@ -15,7 +15,11 @@ from api.elasticsearch_client import (
     encerrar_cliente_elasticsearch,
 )
 from api.routes import router
-from api.schemas import EXEMPLO_QUESTAO_DISCURSIVA, EXEMPLO_QUESTAO_OBJETIVA
+from api.schemas import (
+    EXEMPLO_QUESTAO_COM_IMAGENS,
+    EXEMPLO_QUESTAO_DISCURSIVA,
+    EXEMPLO_QUESTAO_OBJETIVA,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +106,10 @@ def criar_app(
         if "discursiva" in exemplos_por_id:
             exemplos_por_id["discursiva"]["value"] = copy.deepcopy(
                 EXEMPLO_QUESTAO_DISCURSIVA
+            )
+        if "com_imagens" in exemplos_por_id:
+            exemplos_por_id["com_imagens"]["value"] = copy.deepcopy(
+                EXEMPLO_QUESTAO_COM_IMAGENS
             )
 
         application.openapi_schema = schema
