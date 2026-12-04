@@ -97,10 +97,16 @@ class TestRecuperacaoDiscursiva052017(unittest.TestCase):
             "data/raw/enade/2017/sistemas_de_informacao/"
             "enade_2017_sistemas_de_informacao_prova.pdf"
         )
-        self.saida = Path(
-            "data/processed/enade/2017/sistemas_de_informacao/"
-            "previews/teste_discursiva_05"
+        self.tesseract = Path(
+            r"C:\Program Files\Tesseract-OCR\tesseract.exe"
         )
+        if not self.pdf.is_file() or not self.tesseract.is_file():
+            self.skipTest(
+                "Acervo ENADE 2017 ou Tesseract OCR indisponivel."
+            )
+        self.temporario = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporario.cleanup)
+        self.saida = Path(self.temporario.name)
         self.arquivo_origem = self.pdf.name
 
     def test_recupera_texto_da_discursiva_05(self):

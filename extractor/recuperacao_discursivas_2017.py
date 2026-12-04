@@ -128,17 +128,6 @@ def recuperar_discursiva_01_2017(
         "pagina_final": 3,
     }
 
-    if (
-        plano["tipo_questao"] == "discursiva"
-        and plano["numero_questao"] == 1
-    ):
-        return recuperar_discursiva_01_2017(
-            plano=plano,
-            caminho_pdf=caminho_pdf,
-            arquivo_origem=arquivo_origem,
-            executavel_tesseract=executavel_tesseract,
-            pasta_saida=pasta_saida,
-        )
 
 def recuperar_discursiva_02_2017(
     plano,

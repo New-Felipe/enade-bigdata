@@ -169,7 +169,7 @@ def main():
 
             aprovadas[identificador] = documento
 
-        except (ValueError, KeyError, TypeError) as erro:
+        except (ValueError, KeyError, TypeError, OSError) as erro:
             pendentes.append({
                 "arquivo": arquivo.name,
                 "motivo": str(erro),

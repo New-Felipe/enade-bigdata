@@ -45,8 +45,12 @@ def converter_questao_canonica(questao, ano):
         },
     }
 
-    if "imagens_enunciado" in questao:
-        documento["imagens_enunciado"] = questao["imagens_enunciado"]
+    imagens_enunciado = questao.get("imagens_enunciado")
+    if isinstance(imagens_enunciado, list):
+        if imagens_enunciado:
+            documento["imagens_enunciado"] = list(imagens_enunciado)
+    elif imagens_enunciado is not None:
+        documento["imagens_enunciado"] = imagens_enunciado
     documento["id"] = gerar_id(documento)
 
     return documento

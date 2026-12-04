@@ -228,6 +228,29 @@ class TestConversor(unittest.TestCase):
                         f"O caso {nome!r} deveria ser rejeitado.",
                     )
 
+    def test_imagens_enunciado_ausente_nao_vazia_e_vazia(self):
+        """Omite campo quando ausente ou vazio e preserva lista nao vazia."""
+        # 1. Ausente
+        doc_ausente = self.converter_e_validar()
+        self.assertNotIn("imagens_enunciado", doc_ausente)
+
+        # 2. Lista nao vazia (preserva referencias sem compartilhar lista mutavel)
+        self.questao["imagens_enunciado"] = ["imagens/questao_04_tirinha.png"]
+        doc_com_imagem = self.converter_e_validar()
+        self.assertEqual(
+            doc_com_imagem["imagens_enunciado"],
+            ["imagens/questao_04_tirinha.png"],
+        )
+        self.assertIsNot(
+            doc_com_imagem["imagens_enunciado"],
+            self.questao["imagens_enunciado"],
+        )
+
+        # 3. Lista vazia: nao gera campo incompativel com minItems: 1
+        self.questao["imagens_enunciado"] = []
+        doc_vazio = self.converter_e_validar()
+        self.assertNotIn("imagens_enunciado", doc_vazio)
+
 
 if __name__ == "__main__":
     unittest.main()

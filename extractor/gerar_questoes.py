@@ -200,48 +200,7 @@ def corrigir_objetiva_09_2021(questao):
 
     return questao
 
-def corrigir_objetiva_09_2021(questao):
-    """Corrige o nome Automotivo na objetiva 09, pagina 17."""
 
-    if (
-        questao.get("tipo_questao") != "objetiva"
-        or questao.get("numero_questao") != 9
-        or questao.get("origem", {}).get("pagina") != 17
-    ):
-        raise ValueError(
-            "Questao inesperada para a correcao da objetiva 09."
-        )
-
-    texto = questao.get("texto")
-    alternativas = questao.get("alternativas")
-
-    if (
-        not isinstance(texto, str)
-        or not isinstance(alternativas, list)
-        or len(alternativas) != 5
-        or any(not isinstance(a, dict) for a in alternativas)
-        or [a.get("letra") for a in alternativas] != list("ABCDE")
-    ):
-        raise ValueError("Estrutura da objetiva 09 inesperada.")
-
-    original = "Automo\u019fvo"
-    corrigido = "Automotivo"
-
-    if (
-        texto.count(original) != 1
-        or texto.count(corrigido) != 1
-    ):
-        raise ValueError(
-            "Ocorrencias inesperadas de Automotivo na objetiva 09."
-        )
-
-    questao["texto"] = texto.replace(
-        original,
-        corrigido,
-        1,
-    )
-
-    return questao
 def corrigir_objetiva_32_2021(questao):
     """Corrige ligaturas da objetiva 32, pagina 35 do PDF."""
 

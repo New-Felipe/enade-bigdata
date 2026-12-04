@@ -75,8 +75,7 @@ Essas funcionalidades fazem parte da arquitetura planejada e ainda não estão i
 │   ├── gerador_json.py
 │   ├── gerar_questoes.py
 │   ├── requirements.txt
-│   ├── segmenter.py
-│   └── test_segmenter.py
+│   └── segmenter.py
 ├── frontend/
 ├── producer/
 │   └── publicar_questao.py
@@ -87,7 +86,8 @@ Essas funcionalidades fazem parte da arquitetura planejada e ainda não estão i
 │   └── ldap/
 ├── tests/
 │   ├── test_consultas_elasticsearch.py
-│   └── test_consumer_kafka.py
+│   ├── test_consumer_kafka.py
+│   └── test_segmenter.py
 ├── .env.example
 ├── .gitignore
 ├── docker-compose.yml
@@ -682,10 +682,10 @@ O projeto possui um extrator em Python capaz de identificar e segmentar questõe
 
 ### Instalação
 
-Na raiz do repositório, instale as dependências:
+Na raiz do repositório, dentro do ambiente virtual (`.venv`), instale as dependências do projeto e do extrator:
 
 ```powershell
-python -m pip install -r extractor/requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt -r extractor/requirements.txt
 ```
 
 
@@ -737,8 +737,10 @@ Os arquivos produzidos em `data/processed/` são ignorados pelo Git. Para reprod
 ### Testes automatizados
 
 ```powershell
-python -m unittest extractor.test_segmenter -v
+.\.venv\Scripts\python.exe -m unittest tests.test_segmenter -v
 ```
+
+Os testes de `tests/test_segmenter.py` dependem do PDF oficial do ENADE 2021 em `data/raw/enade/2021/sistemas_de_informacao/` e são ignorados automaticamente (`skipped`) quando o arquivo não está presente no ambiente.
 
 ### Exemplos de questões extraídas
 
@@ -931,11 +933,19 @@ Na execução e validação do processamento do ENADE 2017 de Sistemas de Inform
 | JSONs intermediários gerados | 40 |
 | JSONs canônicos gerados e validados | 40 |
 | Identificadores canônicos únicos | 40 |
-| Imagens referenciadas e disponíveis | 10 |
-| Pendências na validação final | 0 |
-| Testes automatizados aprovados | 175 |
+| Imagens previstas e referenciadas no pipeline | 18 |
+| Pendências na validação final (execução com PDFs locais) | 0 |
+| Suíte automatizada (`tests/`, execução offline sem PDFs/Tesseract) | 205 aprovados, 6 ignorados condicionalmente (`skipped`), 0 falhas/erros |
+| Validador do modelo (`scripts/validar_modelo.py`) | 53 testes + 2 exemplos aprovados |
 
-Os documentos canônicos foram validados conforme o schema do projeto, incluindo a verificação das questões, dos identificadores, das imagens e do relatório de processamento.
+Os documentos canônicos são validados conforme o schema do projeto (`docs/schemas/questao.schema.json`), incluindo a verificação das questões, dos identificadores, das imagens e do relatório de processamento.
+
+### Limitações conhecidas
+
+- Os PDFs oficiais do ENADE 2017 e 2021 não são versionados no repositório; atualmente `data/catalogo.json` cataloga apenas os arquivos de 2021, devendo os arquivos oficiais de 2017 ser posicionados manualmente em `data/raw/enade/2017/sistemas_de_informacao/`.
+- O pipeline OCR de 2017 utiliza por padrão o executável Windows `C:\Program Files\Tesseract-OCR\tesseract.exe` e contém verificações de pós-processamento sensíveis a variações de reconhecimento entre versões do Tesseract.
+- Índices `enade-questoes` já criados no Elasticsearch com o mapping anterior da `main` (`dynamic: "strict"`, sem `imagens_enunciado` e `alternativas.imagem`) exigem atualização do mapping ou recriação do índice antes de indexar documentos com imagens.
+- A planilha de evidência documental em `docs/evidencias/validacao_documental_issue47.csv` ainda possui itens pendentes de preenchimento de colunas e de conferência independente contra os PDFs oficiais do Inep.
 
 ### Armazenamento e versionamento
 

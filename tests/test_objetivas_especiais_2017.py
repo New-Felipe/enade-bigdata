@@ -474,9 +474,22 @@ class TestRevisoesManuais2017(unittest.TestCase):
 
 class TestRecuperacaoQuestao212017(unittest.TestCase):
     def test_recupera_enunciado_diagrama_e_alternativas(self):
+        from tempfile import TemporaryDirectory
         from extractor.recuperacao_objetivas_especiais_2017 import (
             recuperar_questao_21_2017,
         )
+
+        pdf = Path(
+            "data/raw/enade/2017/sistemas_de_informacao/"
+            "enade_2017_sistemas_de_informacao_prova.pdf"
+        )
+        tesseract = Path(
+            r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+        )
+        if not pdf.is_file() or not tesseract.is_file():
+            self.skipTest(
+                "Acervo ENADE 2017 ou Tesseract OCR indisponivel."
+            )
 
         plano = {
             "numero_questao": 21,
@@ -485,13 +498,14 @@ class TestRecuperacaoQuestao212017(unittest.TestCase):
             "pagina_final_candidata": 27,
         }
 
-        questao = recuperar_questao_21_2017(
-            plano=plano,
-            caminho_pdf="data/raw/enade/2017/sistemas_de_informacao/enade_2017_sistemas_de_informacao_prova.pdf",
-            arquivo_origem="enade_2017_sistemas_de_informacao_prova.pdf",
-            executavel_tesseract=r"C:\Program Files\Tesseract-OCR\tesseract.exe",
-            pasta_saida="data/processed/enade/2017/sistemas_de_informacao/questoes",
-        )
+        with TemporaryDirectory() as temporario:
+            questao = recuperar_questao_21_2017(
+                plano=plano,
+                caminho_pdf=pdf,
+                arquivo_origem=pdf.name,
+                executavel_tesseract=tesseract,
+                pasta_saida=temporario,
+            )
 
         self.assertEqual(questao["numero_questao"], 21)
         self.assertEqual(questao["tipo_questao"], "objetiva")
@@ -520,9 +534,6 @@ class TestRecuperacaoQuestao212017(unittest.TestCase):
             esperadas,
         )
 
-
-if __name__ == "__main__":
-    unittest.main()
 
 class TestDestinoImagens2017(unittest.TestCase):
     def test_nao_duplica_diretorio_imagens(self):
@@ -587,3 +598,7 @@ class TestDestinoImagens2017(unittest.TestCase):
                         incorporada["imagens_enunciado"],
                         ["imagens/incorporada.png"],
                     )
+
+
+if __name__ == "__main__":
+    unittest.main()
