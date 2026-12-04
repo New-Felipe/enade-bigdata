@@ -17,6 +17,9 @@ from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 
+from api.auth.config import ConfiguracoesSeguranca
+from api.auth.models import UsuarioAutenticado
+from api.auth.tokens import GerenciadorJWT
 from api.config import (
     DEFAULT_ELASTICSEARCH_MAX_RETRIES,
     DEFAULT_ELASTICSEARCH_REQUEST_TIMEOUT,
@@ -70,8 +73,32 @@ class TestAPIEnade(unittest.TestCase):
         self.questao_objetiva = _carregar_json(CAMINHO_OBJETIVA)
         self.questao_discursiva = _carregar_json(CAMINHO_DISCURSIVA)
         self.cliente_es = Mock()
-        self.app = criar_app(cliente_es=self.cliente_es)
-        self.client = TestClient(self.app, raise_server_exceptions=False)
+        self.security_config = ConfiguracoesSeguranca(
+            jwt_secret_key="chave-teste-enade-issue51-com-mais-de-32-bytes",
+            jwt_issuer="enade-api-test",
+            jwt_expire_seconds=600,
+        )
+        self.jwt_manager = GerenciadorJWT(
+            secret_key=self.security_config.jwt_secret_key,
+            issuer=self.security_config.jwt_issuer,
+            expire_seconds=self.security_config.jwt_expire_seconds,
+        )
+        token_professor, _ = self.jwt_manager.emitir_token(
+            UsuarioAutenticado(
+                username="professor_teste",
+                perfis=("professor",),
+            )
+        )
+        self.app = criar_app(
+            cliente_es=self.cliente_es,
+            security_config=self.security_config,
+            jwt_manager=self.jwt_manager,
+        )
+        self.client = TestClient(
+            self.app,
+            raise_server_exceptions=False,
+            headers={"Authorization": f"Bearer {token_professor}"},
+        )
 
     # ------------------------------------------------------------------
     # Health
@@ -1182,7 +1209,7 @@ class TestAPIEnade(unittest.TestCase):
             "api.main.criar_cliente_elasticsearch",
             return_value=cliente_mock,
         ) as criar_mock:
-            app_gerenciada = criar_app()
+            app_gerenciada = criar_app(security_config=self.security_config)
             with TestClient(app_gerenciada) as client:
                 resp = client.get("/health")
                 self.assertEqual(resp.status_code, 200)

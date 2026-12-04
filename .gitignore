@@ -66,9 +66,10 @@ docker-compose.override.yml
 *.keystore
 *.keytab
 
-# Kerberos / LDAP sensitive local configs
+# Kerberos / LDAP / Elasticsearch sensitive local configs
 security/kerberos/secrets/
 security/ldap/secrets/
+security/elasticsearch/secrets/
 
 # Temporary files
 tmp/

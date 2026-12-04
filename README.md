@@ -24,12 +24,14 @@ O Apache Kafka é responsável pelo transporte das questões estruturadas entre 
 
 A integração inicial com o Elasticsearch (indexação, busca por enunciado, filtros por ano/curso/tipo e agregações) está implementada na etapa atual da Issue #49; evoluções adicionais de busca e filtros permanecem previstas para entregas posteriores.
 
-### Segurança prevista
+### Segurança implementada (Issue #51)
 
-- LDAP para autenticação de usuários e perfis de acesso.
-- Kerberos para autenticação entre serviços.
-
-Essas funcionalidades fazem parte da arquitetura planejada e ainda não estão implementadas no pipeline Kafka local.
+- **OpenLDAP com TLS obrigatório** (`ldaps://` e StartTLS) para autenticação de usuários (`ou=users`) e resolução de perfis (`cn=estudantes`, `cn=professores` em `ou=groups`).
+- **FastAPI com autenticação LDAP + JWT HS256 de curta duração + RBAC** (`estudante` e `professor`), rate limiting contra força bruta e documentação OpenAPI com `BearerAuth`.
+- **MIT Kerberos KDC (`ENADE.LOCAL`)** em Docker com keytabs protegidos para autenticação serviço-a-serviço.
+- **Apache Kafka seguro (`docker-compose.security.yml`)** com `SASL_SSL` + `GSSAPI` (TLS com verificação estrita de hostname + autenticação Kerberos + SPN dedicado por listener `kafka/kafka-krb5` e `kafka/localhost`) em todos os listeners (`INTERNAL`, `EXTERNAL`, `CONTROLLER`), keytabs isolados em volumes dedicados por serviço e ACLs de menor privilégio (`StandardAuthorizer`, deny-by-default).
+- **Clientes Python Kerberos/GSSAPI isolados (`security/python-client/`)** em container Linux com `gssapi`, `krb5-user`, CA pública e keytab exclusivo por serviço para execução real de `producer/publicar_questao.py` e `consumer/consumir_questoes.py`.
+- **Elasticsearch seguro (`docker-compose.security.yml`)** com `xpack.security.enabled=true`, HTTPS TLS (CA RFC 5280 verificada) e bootstrap idempotente (`elasticsearch-sec-bootstrap`) criando as roles e contas de menor privilégio `svc_api` (`enade_api_reader`) e `svc_consumer` (`enade_consumer_writer`) — alternativa oficial suportada na licença Basic, pois o realm Kerberos nativo do Elasticsearch exige licença comercial Platinum/Enterprise.
 
 ## Tecnologias
 
@@ -42,7 +44,9 @@ Essas funcionalidades fazem parte da arquitetura planejada e ainda não estão i
 - Elasticsearch 8.15.3 / elasticsearch 8.15.1
 - Redis
 - Docker / Docker Compose
-- LDAP e Kerberos (planejados)
+- OpenLDAP 2.5 (TLS/StartTLS) e `ldap3 2.9.1`
+- JWT (`PyJWT 2.10.1`) e RBAC (Estudante / Professor)
+- MIT Kerberos KDC (realm `ENADE.LOCAL`, SASL/GSSAPI)
 - FastAPI 0.165.0 / Uvicorn 0.54.0 / Pydantic
 - HTTPX 0.28.1 (testes HTTP)
 - Frontend web (a definir)
@@ -52,6 +56,15 @@ Essas funcionalidades fazem parte da arquitetura planejada e ainda não estão i
 ```text
 .
 ├── api/
+│   ├── auth/
+│   │   ├── __init__.py
+│   │   ├── config.py
+│   │   ├── dependencies.py
+│   │   ├── ldap_client.py
+│   │   ├── models.py
+│   │   ├── rate_limit.py
+│   │   ├── routes.py
+│   │   └── tokens.py
 │   ├── __init__.py
 │   ├── config.py
 │   ├── elasticsearch_client.py
@@ -90,14 +103,34 @@ Essas funcionalidades fazem parte da arquitetura planejada e ainda não estão i
 ├── scripts/
 │   └── validar_modelo.py
 ├── security/
+│   ├── elasticsearch/
+│   │   ├── bootstrap_security.sh
+│   │   └── generate_certs.sh
 │   ├── kerberos/
-│   └── ldap/
+│   │   ├── Dockerfile
+│   │   ├── configure_kafka_acls.sh
+│   │   ├── entrypoint.sh
+│   │   ├── generate_kafka_tls.sh
+│   │   ├── jaas/
+│   │   ├── kdc.conf
+│   │   └── krb5.conf
+│   ├── ldap/
+│   │   ├── Dockerfile
+│   │   ├── bootstrap.example.ldif
+│   │   └── entrypoint.sh
+│   └── python-client/
+│       ├── Dockerfile
+│       └── requirements-gssapi.txt
 ├── tests/
 │   ├── test_api.py
+│   ├── test_auth_rbac.py
 │   ├── test_consultas_elasticsearch.py
-│   └── test_consumer_kafka.py
+│   ├── test_consumer_kafka.py
+│   ├── test_integracao_ldap_real.py
+│   └── test_seguranca_servicos.py
 ├── .env.example
 ├── .gitignore
+├── docker-compose.security.yml
 ├── docker-compose.yml
 ├── requirements.txt
 └── README.md
@@ -818,6 +851,108 @@ A extração é predominantemente textual. Imagens, diagramas e mapas não são 
 Os JSONs gerados são intermediários e ainda precisam ser integrados ao Schema definitivo da Issue #1.
 
 Os arquivos produzidos em `data/processed/` são ignorados pelo Git e podem ser reproduzidos executando o extrator.
+
+## Segurança, Autenticação LDAP, RBAC e Kerberos — Issue #51
+
+> **Dependência de branch:** esta entrega foi construída sobre a branch da Issue #50 (`feat/issue-50-api-rest`, PR #58), pois a API REST em FastAPI ainda não havia sido integrada à `main`.
+
+### Arquitetura de segurança
+
+| Camada | Mecanismo | Responsabilidade |
+| --- | --- | --- |
+| Usuários finais → API REST | OpenLDAP (`ldaps://` / StartTLS) + JWT HS256 | Validação de credenciais contra o diretório, resolução de grupos (`estudantes`, `professores`) e emissão de token Bearer de curta duração. |
+| Autorização na API REST | RBAC no servidor (`api/auth/dependencies.py`) | Controle estrito por perfil: `estudante` consulta questões; `professor` acessa consultas e `/api/estatisticas`. |
+| Broker Kafka ↔ Serviços | MIT Kerberos KDC (`ENADE.LOCAL`) + `SASL_SSL` (TLS + GSSAPI) + ACLs | Criptografia de transporte TLS (verificação estrita de hostname), autenticação mútua por tickets/keytabs isolados por serviço, SPN dedicado por listener (`kafka/kafka-krb5` e `kafka/localhost`) e autorização `StandardAuthorizer` (deny-by-default). |
+| API / Consumidor → Elasticsearch | HTTPS TLS (CA RFC 5280 verificada) + contas de menor privilégio | Confidencialidade em trânsito e separação de privilégios provisionada por `elasticsearch-sec-bootstrap`: `svc_api` (`enade_api_reader`, somente leitura) e `svc_consumer` (`enade_consumer_writer`, escrita restrita a `enade-questoes`). |
+
+### Pré-requisitos e configuração (`.env`)
+
+1. Copie `.env.example` para `.env` (ignorado pelo Git) e preencha **todas** as senhas e o `JWT_SECRET_KEY` (mínimo 32 caracteres aleatórios). Nunca versione `.env`, `.keytab`, `.crt` ou `.key`.
+2. As variáveis de expiração de JWT e rate limiting seguem exatamente os nomes lidos por `api/auth/config.py`: `JWT_ACCESS_TOKEN_EXPIRE_SECONDS`, `AUTH_LOGIN_MAX_ATTEMPTS`, `AUTH_LOGIN_WINDOW_SECONDS` e `AUTH_TRUSTED_PROXIES`. A API executa validação **fail-fast no startup (`lifespan`)**, impedindo inicialização com configurações de segurança ausentes ou inválidas.
+3. Instale as dependências Python: `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`.
+
+### Subindo a infraestrutura de segurança (Docker)
+
+Serviços de identidade (OpenLDAP + Kerberos KDC com volumes de keytab isolados por serviço):
+
+```powershell
+docker compose --env-file .env up -d --build openldap kdc
+```
+
+Overlay serviço-a-serviço seguro (Kafka `SASL_SSL`/GSSAPI + Elasticsearch HTTPS + bootstrap idempotente de roles/usuários, **preservando intactos** `enade-kafka`, `enade-elasticsearch` e seus volumes):
+
+```powershell
+docker compose -f docker-compose.yml -f docker-compose.security.yml --env-file .env up -d openldap kdc kafka-krb5 elasticsearch-sec elasticsearch-sec-bootstrap
+```
+
+Aplicar os tópicos e ACLs de menor privilégio no Kafka Kerberos:
+
+```powershell
+docker exec enade-kafka-krb5 bash -c "tr -d '\r' < /usr/local/bin/configure_kafka_acls.sh | bash"
+```
+
+### Executando clientes Python reais com Kerberos `SASL_SSL` (Fluxo B)
+
+Como `kafka-python` exige a extensão nativa `gssapi` e bibliotecas MIT Kerberos (não instaladas globalmente no Windows), o projeto fornece um container Linux isolado em `security/python-client/` sob o perfil `clients` do `docker-compose.security.yml`, onde cada serviço recebe **exclusivamente** seu próprio volume de keytab e as CAs públicas:
+
+```powershell
+# Construir imagem de cliente Python com gssapi + krb5-user
+docker compose -f docker-compose.yml -f docker-compose.security.yml --env-file .env --profile clients build python-producer-krb5
+
+# Publicar questão com producer/enade@ENADE.LOCAL sobre SASL_SSL
+docker compose -f docker-compose.yml -f docker-compose.security.yml --env-file .env --profile clients run --rm --no-deps python-producer-krb5 bash -c "kinit -kt /var/krb5/keytab/producer.keytab producer/enade@ENADE.LOCAL && python /app/producer/publicar_questao.py"
+
+# Consumir e indexar no Elasticsearch HTTPS com consumer/enade@ENADE.LOCAL e svc_consumer
+docker compose -f docker-compose.yml -f docker-compose.security.yml --env-file .env --profile clients run --rm --no-deps python-consumer-krb5 bash -c "kinit -kt /var/krb5/keytab/consumer.keytab consumer/enade@ENADE.LOCAL && python /app/consumer/consumir_questoes.py"
+```
+
+### Usuários de teste e matriz de permissões RBAC
+
+Quando `LDAP_TEST_ESTUDANTE_PASSWORD` e `LDAP_TEST_PROFESSOR_PASSWORD` são definidos no `.env`, o bootstrap idempotente do OpenLDAP provisiona:
+
+- `estudante1` (grupo `cn=estudantes,ou=groups,dc=enade,dc=local` → perfil `estudante`)
+- `professor1` (grupo `cn=professores,ou=groups,dc=enade,dc=local` → perfil `professor`)
+
+| Endpoint | Público | `estudante` | `professor` |
+| --- | --- | --- | --- |
+| `GET /health` | 200 | 200 | 200 |
+| `POST /api/auth/login` | 200 / 401 / 403 / 429 | — | — |
+| `GET /api/auth/me` | 401 | 200 | 200 |
+| `GET /api/questoes` | 401 | 200 | 200 |
+| `GET /api/questoes/{questao_id}` | 401 | 200 | 200 |
+| `GET /api/estatisticas` | 401 | **403** | 200 |
+
+### Validação manual da autenticação e RBAC
+
+```powershell
+# Login como professor e consulta de estatísticas
+$login = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/auth/login" -ContentType "application/json" -Body '{"username":"professor1","password":"<senha-professor>"}'
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/estatisticas" -Headers @{ Authorization = "Bearer $($login.access_token)" }
+```
+
+### Execução dos testes automatizados
+
+Testes unitários e HTTP (`TestClient`) sem necessidade de containers:
+
+```powershell
+.\.venv\Scripts\python.exe -B -W default -m unittest discover -s tests -v
+```
+
+Testes completos incluindo integração **real** contra OpenLDAP (`ldaps://` e StartTLS) e Elasticsearch HTTPS (`enade-elasticsearch-sec`):
+
+```powershell
+$env:RUN_LIVE_SECURITY_TESTS = "1"
+# Carregue as variáveis do seu .env no processo antes de executar
+.\.venv\Scripts\python.exe -B -W default -m unittest discover -s tests -v
+```
+
+### Recomendações para produção e limitações técnicas conhecidas
+
+- **Licenciamento Kerberos no Elasticsearch:** o realm Kerberos nativo do Elasticsearch (`xpack.security.authc.realms.kerberos`) requer licença comercial **Platinum/Enterprise**, não disponível na licença gratuita Basic usada em `elasticsearch:8.15.3`. Como alternativa real suportada na licença Basic, o projeto implementa `xpack.security.enabled=true` + HTTPS TLS com CA RFC 5280 + bootstrap idempotente (`elasticsearch-sec-bootstrap`) com contas dedicadas de menor privilégio (`svc_api` somente leitura e `svc_consumer` somente escrita em `enade-questoes`).
+- **Tokens JWT stateless:** a API emite JWTs HS256 de curta duração (`JWT_ACCESS_TOKEN_EXPIRE_SECONDS=900` por padrão) com claim `jti`. Alterações de grupo ou desativação no LDAP passam a refletir após a expiração do token atual; para revogação imediata em produção, recomenda-se lista de revogação (`jti`) em Redis.
+- **Rate limiting em memória:** o limitador em `api/auth/rate_limit.py` utiliza relógio monotônico, limpa chaves expiradas, impõe teto de memória (prevenção de DoS) e ignora `X-Forwarded-For` salvo para proxies explicitamente listados em `AUTH_TRUSTED_PROXIES`. Em implantações com múltiplas réplicas, migre os contadores para Redis.
+- **Serviços originais de desenvolvimento (`docker-compose.yml`):** os serviços originais `kafka` (`PLAINTEXT`), `elasticsearch` (`xpack.security.enabled=false`) e `redis` permanecem preservados em `docker-compose.yml` para compatibilidade com as entregas das Issues #48, #49 e #50. Em produção, utilize exclusivamente o perfil seguro (ou substitua os serviços padrão), ative TLS na borda HTTP da FastAPI (proxy reverso Nginx/Traefik/Ingress) e substitua certificados locais por PKI corporativa/ACME e cofre de segredos (Vault/KMS).
+- **Rotação segura de CA do OpenLDAP (volumes legados):** novas inicializações geram automaticamente CA conforme RFC 5280 (`basicConstraints=critical,CA:TRUE` e `keyUsage=critical,keyCertSign,cRLSign`). Para volumes pré-existentes com CA antiga sem `keyUsage`, o `entrypoint.sh` emite aviso explícito sem sobrescrever chaves em uso; para rotacionar com segurança: (1) faça backup dos certificados atuais em `/etc/ldap/certs/`, (2) pare `enade-openldap`, (3) substitua o volume `openldap-certs` (mantendo `openldap-data` intacto), (4) reinicie `enade-openldap` para gerar nova CA/servidor e exportar `security/ldap/secrets/ca.crt` e (5) reinicie os clientes LDAP para carregar a nova CA.
 
 ## Próximos passos
 

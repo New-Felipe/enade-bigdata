@@ -7,6 +7,12 @@ from elasticsearch.exceptions import ApiError, NotFoundError, TransportError
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from pydantic import StringConstraints
 
+from api.auth.dependencies import (
+    MENSAGEM_NAO_AUTENTICADO,
+    MENSAGEM_SEM_PERMISSAO,
+    exigir_perfis,
+)
+from api.auth.models import UsuarioAutenticado
 from api.elasticsearch_client import obter_cliente_elasticsearch
 from api.schemas import (
     AgregacaoAnoItem,
@@ -147,6 +153,24 @@ def healthcheck() -> HealthResponse:
                 }
             },
         },
+        401: {
+            "model": ErroResponse,
+            "description": MENSAGEM_NAO_AUTENTICADO,
+            "content": {
+                "application/json": {
+                    "example": {"detail": MENSAGEM_NAO_AUTENTICADO},
+                }
+            },
+        },
+        403: {
+            "model": ErroResponse,
+            "description": MENSAGEM_SEM_PERMISSAO,
+            "content": {
+                "application/json": {
+                    "example": {"detail": MENSAGEM_SEM_PERMISSAO},
+                }
+            },
+        },
         503: {
             "model": ErroResponse,
             "description": DESCRICAO_503_OPENAPI,
@@ -199,6 +223,9 @@ def listar_questoes(
         ),
     ] = 10,
     cliente: Any = Depends(obter_cliente_elasticsearch),
+    _usuario: UsuarioAutenticado = Depends(
+        exigir_perfis("estudante", "professor")
+    ),
 ) -> BuscaQuestoesResponse:
     try:
         resposta = buscar_questoes(
@@ -260,6 +287,24 @@ def listar_questoes(
                 }
             },
         },
+        401: {
+            "model": ErroResponse,
+            "description": MENSAGEM_NAO_AUTENTICADO,
+            "content": {
+                "application/json": {
+                    "example": {"detail": MENSAGEM_NAO_AUTENTICADO},
+                }
+            },
+        },
+        403: {
+            "model": ErroResponse,
+            "description": MENSAGEM_SEM_PERMISSAO,
+            "content": {
+                "application/json": {
+                    "example": {"detail": MENSAGEM_SEM_PERMISSAO},
+                }
+            },
+        },
         404: {
             "model": ErroResponse,
             "description": "Questão não encontrada no índice.",
@@ -295,6 +340,9 @@ def obter_questao_por_id(
         ),
     ],
     cliente: Any = Depends(obter_cliente_elasticsearch),
+    _usuario: UsuarioAutenticado = Depends(
+        exigir_perfis("estudante", "professor")
+    ),
 ) -> QuestaoSchema:
     try:
         resposta = cliente.get(index=INDICE_QUESTOES, id=questao_id)
@@ -337,6 +385,24 @@ def obter_questao_por_id(
                 }
             },
         },
+        401: {
+            "model": ErroResponse,
+            "description": MENSAGEM_NAO_AUTENTICADO,
+            "content": {
+                "application/json": {
+                    "example": {"detail": MENSAGEM_NAO_AUTENTICADO},
+                }
+            },
+        },
+        403: {
+            "model": ErroResponse,
+            "description": MENSAGEM_SEM_PERMISSAO,
+            "content": {
+                "application/json": {
+                    "example": {"detail": MENSAGEM_SEM_PERMISSAO},
+                }
+            },
+        },
         503: {
             "model": ErroResponse,
             "description": DESCRICAO_503_OPENAPI,
@@ -350,6 +416,7 @@ def obter_questao_por_id(
 )
 def obter_estatisticas(
     cliente: Any = Depends(obter_cliente_elasticsearch),
+    _usuario: UsuarioAutenticado = Depends(exigir_perfis("professor")),
 ) -> EstatisticasResponse:
     try:
         resposta = agregar_questoes(cliente)
