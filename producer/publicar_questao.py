@@ -65,9 +65,12 @@ def extrair_id_questao(questao):
 def main():
     produtor = None
     id_questao = None
+    arquivo_env = (os.getenv("QUESTAO_ARQUIVO") or "").strip()
+    arquivo_questao = Path(arquivo_env) if arquivo_env else ARQUIVO_QUESTAO
+    topico = (os.getenv("KAFKA_TOPICO") or "").strip() or TOPICO
 
     try:
-        with ARQUIVO_QUESTAO.open(encoding="utf-8") as arquivo:
+        with arquivo_questao.open(encoding="utf-8") as arquivo:
             questao = json.load(arquivo)
 
         id_questao = extrair_id_questao(questao)
@@ -83,7 +86,7 @@ def main():
         )
 
         resultado = produtor.send(
-            TOPICO,
+            topico,
             key=id_questao.encode("utf-8"),
             value=json.dumps(
                 questao,
@@ -103,7 +106,7 @@ def main():
         logger.exception(
             "Falha ao publicar questao: id=%s arquivo=%s",
             id_questao or "<indisponivel>",
-            ARQUIVO_QUESTAO.name,
+            arquivo_questao.name,
         )
         raise
 

@@ -112,16 +112,33 @@ def _carregar_opcoes_kafka_seguranca():
     return opcoes
 
 
+def _ler_booleano_env(nome_var, padrao=True):
+    bruto = os.getenv(nome_var)
+    if bruto is None or not bruto.strip():
+        return padrao
+    norm = bruto.strip().lower()
+    if norm in {"1", "true", "sim", "yes", "on"}:
+        return True
+    if norm in {"0", "false", "nao", "não", "no", "off"}:
+        return False
+    raise ValueError(f"Variável de ambiente {nome_var} deve ser booleano válido (true/false).")
+
+
 def _carregar_opcoes_elasticsearch():
     url = (os.getenv("ELASTICSEARCH_URL") or "").strip() or "http://localhost:9200"
     kwargs = {"request_timeout": 30}
-    ca_certs = (os.getenv("ELASTICSEARCH_CA_CERTS") or "").strip()
-    if ca_certs and url.lower().startswith("https://"):
-        kwargs["ca_certs"] = ca_certs
-        kwargs["verify_certs"] = True
+    if url.lower().startswith("https://"):
+        kwargs["verify_certs"] = _ler_booleano_env("ELASTICSEARCH_VERIFY_CERTS", True)
+        ca_certs = (os.getenv("ELASTICSEARCH_CA_CERTS") or "").strip()
+        if ca_certs:
+            kwargs["ca_certs"] = ca_certs
     api_key = (os.getenv("ELASTICSEARCH_API_KEY") or "").strip()
     usuario = (os.getenv("ELASTICSEARCH_USERNAME") or "").strip()
     senha = os.getenv("ELASTICSEARCH_PASSWORD") or ""
+    if (usuario and not senha) or (senha and not usuario):
+        raise ValueError(
+            "ELASTICSEARCH_USERNAME e ELASTICSEARCH_PASSWORD devem ser informados em conjunto."
+        )
     if api_key:
         kwargs["api_key"] = api_key
     elif usuario and senha:
@@ -142,15 +159,19 @@ def main():
         servidor_kafka = (
             os.getenv("KAFKA_BOOTSTRAP_SERVERS") or ""
         ).strip() or SERVIDOR_KAFKA
+        topico_principal = (os.getenv("KAFKA_TOPICO") or "").strip() or TOPICO
+        grupo_consumo = (os.getenv("KAFKA_GROUP_ID") or "").strip() or "enade-validacao"
+        timeout_ms_raw = (os.getenv("KAFKA_CONSUMER_TIMEOUT_MS") or "").strip()
+        timeout_ms = int(timeout_ms_raw) if timeout_ms_raw else 30000
         opcoes_kafka = _carregar_opcoes_kafka_seguranca()
 
         consumidor = KafkaConsumer(
-            TOPICO,
+            topico_principal,
             bootstrap_servers=servidor_kafka,
-            group_id="enade-validacao",
+            group_id=grupo_consumo,
             auto_offset_reset="earliest",
             enable_auto_commit=False,
-            consumer_timeout_ms=30000,
+            consumer_timeout_ms=timeout_ms,
             **opcoes_kafka,
         )
 

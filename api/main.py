@@ -9,8 +9,11 @@ from fastapi import FastAPI, Request, status
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 
-from api.auth.config import ConfiguracoesSeguranca
+from api.auth.config import ConfiguracoesSeguranca, carregar_configuracoes_seguranca
+from api.auth.ldap_client import AutenticadorLDAP
+from api.auth.rate_limit import LimitadorTaxaLogin
 from api.auth.routes import auth_router
+from api.auth.tokens import GerenciadorJWT
 from api.config import ConfiguracoesAPI, carregar_configuracoes
 from api.elasticsearch_client import (
     criar_cliente_elasticsearch,
@@ -40,6 +43,29 @@ def criar_app(
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
+        # Fail-fast de segurança no startup: valida configurações obrigatórias
+        # de JWT e LDAP antes de abrir conexões externas ou aceitar tráfego.
+        sec_cfg = getattr(application.state, "security_config", None)
+        if sec_cfg is None:
+            sec_cfg = carregar_configuracoes_seguranca()
+            application.state.security_config = sec_cfg
+
+        if getattr(application.state, "jwt_manager", None) is None:
+            application.state.jwt_manager = GerenciadorJWT(
+                secret_key=sec_cfg.jwt_secret_key,
+                issuer=sec_cfg.jwt_issuer,
+                expire_seconds=sec_cfg.jwt_expire_seconds,
+            )
+
+        if getattr(application.state, "ldap_authenticator", None) is None:
+            application.state.ldap_authenticator = AutenticadorLDAP(sec_cfg)
+
+        if getattr(application.state, "login_rate_limiter", None) is None:
+            application.state.login_rate_limiter = LimitadorTaxaLogin(
+                max_tentativas=sec_cfg.login_max_attempts,
+                janela_segundos=sec_cfg.login_window_seconds,
+            )
+
         if getattr(application.state, "es_client", None) is None:
             cfg = getattr(application.state, "config", None) or carregar_configuracoes()
             application.state.config = cfg

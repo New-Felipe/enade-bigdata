@@ -1209,7 +1209,7 @@ class TestAPIEnade(unittest.TestCase):
             "api.main.criar_cliente_elasticsearch",
             return_value=cliente_mock,
         ) as criar_mock:
-            app_gerenciada = criar_app()
+            app_gerenciada = criar_app(security_config=self.security_config)
             with TestClient(app_gerenciada) as client:
                 resp = client.get("/health")
                 self.assertEqual(resp.status_code, 200)

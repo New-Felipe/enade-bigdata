@@ -95,6 +95,7 @@ class ConfiguracoesSeguranca:
 
     login_max_attempts: int = DEFAULT_LOGIN_MAX_ATTEMPTS
     login_window_seconds: int = DEFAULT_LOGIN_WINDOW_SECONDS
+    trusted_proxies: tuple[str, ...] = ()
 
     def __repr__(self) -> str:
         return (
@@ -105,7 +106,8 @@ class ConfiguracoesSeguranca:
             "ldap_bind_password='***', "
             f"ldap_use_starttls={self.ldap_use_starttls!r}, "
             "jwt_secret_key='***', "
-            f"jwt_expire_seconds={self.jwt_expire_seconds!r})"
+            f"jwt_expire_seconds={self.jwt_expire_seconds!r}, "
+            f"trusted_proxies={self.trusted_proxies!r})"
         )
 
 
@@ -126,6 +128,10 @@ def carregar_configuracoes_seguranca() -> ConfiguracoesSeguranca:
         or f"uid=svc-api,ou=services,{base_dn}"
     )
     bind_password = os.getenv("LDAP_BIND_PASSWORD", "")
+    if not bind_password.strip():
+        raise ValueError(
+            "Variável de ambiente LDAP_BIND_PASSWORD é obrigatória para autenticação LDAP."
+        )
 
     ca_certs_raw = os.getenv("LDAP_CA_CERTS", "").strip()
     ca_certs = ca_certs_raw or None
@@ -148,6 +154,11 @@ def carregar_configuracoes_seguranca() -> ConfiguracoesSeguranca:
             f"Variável de ambiente JWT_SECRET_KEY é obrigatória e deve possuir "
             f"ao menos {MIN_JWT_SECRET_LENGTH} caracteres."
         )
+
+    proxies_raw = os.getenv("AUTH_TRUSTED_PROXIES", "")
+    trusted_proxies = tuple(
+        item.strip() for item in proxies_raw.split(",") if item.strip()
+    )
 
     return ConfiguracoesSeguranca(
         ldap_url=ldap_url,
@@ -188,4 +199,5 @@ def carregar_configuracoes_seguranca() -> ConfiguracoesSeguranca:
             1,
             3600,
         ),
+        trusted_proxies=trusted_proxies,
     )

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from api.auth.dependencies import (
     MENSAGEM_NAO_AUTENTICADO,
     obter_autenticador_ldap,
+    obter_configuracoes_seguranca,
     obter_gerenciador_jwt,
     obter_limitador_login,
     obter_usuario_atual,
@@ -34,6 +35,20 @@ MENSAGEM_LDAP_INDISPONIVEL = "Serviço de autenticação temporariamente indispo
 MENSAGEM_SEM_PERFIL_AUTORIZADO = "Usuário sem perfil autorizado na plataforma."
 
 auth_router = APIRouter(prefix="/api/auth", tags=["Autenticação"])
+
+
+def _resolver_ip_cliente(request: Request, trusted_proxies: tuple[str, ...]) -> str:
+    """Resolve o IP do cliente sem confiar cegamente em X-Forwarded-For."""
+    peer_ip = request.client.host if request.client else "unknown"
+    if not trusted_proxies or peer_ip not in trusted_proxies:
+        return peer_ip
+
+    xff = request.headers.get("x-forwarded-for", "")
+    cadeia = [parte.strip() for parte in xff.split(",") if parte.strip()]
+    for ip_candidato in reversed(cadeia):
+        if ip_candidato not in trusted_proxies:
+            return ip_candidato
+    return peer_ip
 
 
 @auth_router.post(
@@ -71,7 +86,10 @@ def autenticar_usuario(
     gerenciador_jwt: Annotated[GerenciadorJWT, Depends(obter_gerenciador_jwt)],
     limitador: Annotated[LimitadorTaxaLogin, Depends(obter_limitador_login)],
 ) -> TokenResponse:
-    cliente_ip = request.client.host if request.client else "unknown"
+    cfg_seg = getattr(request.app.state, "security_config", None)
+    if cfg_seg is None:
+        cfg_seg = obter_configuracoes_seguranca(request)
+    cliente_ip = _resolver_ip_cliente(request, cfg_seg.trusted_proxies)
 
     try:
         limitador.verificar_permitido(cliente_ip, dados.username)

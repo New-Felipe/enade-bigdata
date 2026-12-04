@@ -18,6 +18,7 @@ from api.auth.ldap_client import (
     CredenciaisInvalidasError,
     LDAPIndisponivelError,
     UsuarioSemPerfilError,
+    _sanitizar_para_log,
 )
 from api.auth.models import UsuarioAutenticado
 from api.auth.rate_limit import LimitadorTaxaLogin, LimiteTentativasExcedidoError
@@ -270,6 +271,127 @@ class TestSegurancaJWTConfigRateLimit(unittest.TestCase):
         limitador.registrar_sucesso("10.0.0.1", "estudante1")
         limitador.verificar_permitido("10.0.0.1", "estudante1")
 
+    def test_rate_limit_expira_remove_entradas_e_limita_memoria_com_muitas_identidades(self):
+        relogio_atual = [100.0]
+        limitador = LimitadorTaxaLogin(
+            max_tentativas=2,
+            janela_segundos=30,
+            max_entradas=10,
+            relogio=lambda: relogio_atual[0],
+        )
+
+        # Limite por IP com usuários distintos (max_por_ip = 2 * 3 = 6)
+        for i in range(6):
+            limitador.registrar_falha("10.1.1.1", f"user{i}")
+        with self.assertRaises(LimiteTentativasExcedidoError):
+            limitador.verificar_permitido("10.1.1.1", "user_novo")
+
+        # Avança relógio além da janela -> entradas expiram e são removidas
+        relogio_atual[0] = 135.0
+        limitador.verificar_permitido("10.1.1.1", "user0")
+        limitador.verificar_permitido("10.1.1.1", "user_novo")
+
+        # Muitas identidades/IPs distintos nunca ultrapassam max_entradas (sem vazamento)
+        for idx in range(50):
+            limitador.registrar_falha(f"192.168.1.{idx}", f"atacante_{idx}")
+        qtd_usr, qtd_ip = limitador.total_chaves_ativas()
+        self.assertLessEqual(qtd_usr, 10)
+        self.assertLessEqual(qtd_ip, 10)
+
+    def test_variaveis_ambiente_alteram_ttl_jwt_rate_limit_e_batem_com_env_example(self):
+        env_base = {
+            "LDAP_URL": "ldaps://localhost:636",
+            "LDAP_BIND_PASSWORD": "senha-servico-teste-valida",
+            "JWT_SECRET_KEY": SEGREDO_TESTE,
+            "JWT_ACCESS_TOKEN_EXPIRE_SECONDS": "180",
+            "AUTH_LOGIN_MAX_ATTEMPTS": "2",
+            "AUTH_LOGIN_WINDOW_SECONDS": "45",
+            "AUTH_TRUSTED_PROXIES": "10.0.0.10, 10.0.0.11",
+        }
+        with patch.dict(os.environ, env_base, clear=True):
+            cfg = carregar_configuracoes_seguranca()
+            self.assertEqual(cfg.jwt_expire_seconds, 180)
+            self.assertEqual(cfg.login_max_attempts, 2)
+            self.assertEqual(cfg.login_window_seconds, 45)
+            self.assertEqual(cfg.trusted_proxies, ("10.0.0.10", "10.0.0.11"))
+
+            gerenciador = GerenciadorJWT(
+                secret_key=cfg.jwt_secret_key,
+                issuer=cfg.jwt_issuer,
+                expire_seconds=cfg.jwt_expire_seconds,
+            )
+            token, expira = gerenciador.emitir_token(
+                UsuarioAutenticado(username="estudante1", perfis=("estudante",))
+            )
+            self.assertEqual(expira, 180)
+            payload = jwt.decode(
+                token, SEGREDO_TESTE, algorithms=["HS256"], issuer=cfg.jwt_issuer
+            )
+            self.assertEqual(payload["exp"] - payload["iat"], 180)
+
+        # Valores inválidos e ausentes obrigatórios são rejeitados
+        casos_invalidos = [
+            {**env_base, "JWT_ACCESS_TOKEN_EXPIRE_SECONDS": "10"},
+            {**env_base, "JWT_ACCESS_TOKEN_EXPIRE_SECONDS": "abc"},
+            {**env_base, "AUTH_LOGIN_MAX_ATTEMPTS": "0"},
+            {**env_base, "AUTH_LOGIN_WINDOW_SECONDS": "0"},
+            {**env_base, "LDAP_BIND_PASSWORD": ""},
+            {k: v for k, v in env_base.items() if k != "JWT_SECRET_KEY"},
+        ]
+        for env_invalido in casos_invalidos:
+            with self.subTest(env_invalido=sorted(env_invalido.keys())):
+                with patch.dict(os.environ, env_invalido, clear=True):
+                    with self.assertRaises(ValueError):
+                        carregar_configuracoes_seguranca()
+
+        # .env.example documenta exatamente os nomes corretos e nenhum nome divergente
+        env_example = (RAIZ / ".env.example").read_text(encoding="utf-8")
+        chaves_doc = {
+            linha.split("=", 1)[0].strip()
+            for linha in env_example.splitlines()
+            if linha.strip() and not linha.strip().startswith("#") and "=" in linha
+        }
+        for obrigatoria in (
+            "JWT_SECRET_KEY",
+            "JWT_ISSUER",
+            "JWT_ACCESS_TOKEN_EXPIRE_SECONDS",
+            "AUTH_LOGIN_MAX_ATTEMPTS",
+            "AUTH_LOGIN_WINDOW_SECONDS",
+            "AUTH_TRUSTED_PROXIES",
+            "LDAP_BIND_PASSWORD",
+        ):
+            self.assertIn(obrigatoria, chaves_doc)
+        for obsoleta in ("JWT_EXPIRE_SECONDS", "LOGIN_MAX_ATTEMPTS", "LOGIN_WINDOW_SECONDS"):
+            self.assertNotIn(obsoleta, chaves_doc)
+
+    def test_startup_fail_fast_rejeita_config_invalida_e_aceita_config_valida(self):
+        with patch.dict(os.environ, {}, clear=True):
+            app_sem_config = criar_app(cliente_es=_mock_elasticsearch())
+            with self.assertRaises(ValueError) as ctx_err:
+                with TestClient(app_sem_config):
+                    pass
+            self.assertNotIn(SEGREDO_TESTE, str(ctx_err.exception))
+
+        env_valido = {
+            "LDAP_URL": "ldaps://localhost:636",
+            "LDAP_BIND_PASSWORD": "senha-servico-startup-valida",
+            "JWT_SECRET_KEY": SEGREDO_TESTE,
+            "JWT_ACCESS_TOKEN_EXPIRE_SECONDS": "120",
+            "AUTH_LOGIN_MAX_ATTEMPTS": "4",
+            "AUTH_LOGIN_WINDOW_SECONDS": "30",
+        }
+        with patch.dict(os.environ, env_valido, clear=True):
+            app_valida = criar_app(cliente_es=_mock_elasticsearch())
+            with TestClient(app_valida) as client:
+                self.assertEqual(client.get("/health").status_code, 200)
+                self.assertEqual(app_valida.state.jwt_manager.expire_seconds, 120)
+
+    def test_sanitizacao_log_ldap_remove_quebras_de_linha(self):
+        sanitizado = _sanitizar_para_log("estudante1\r\nFAKE_LOG=true\t\x00")
+        self.assertNotIn("\n", sanitizado)
+        self.assertNotIn("\r", sanitizado)
+        self.assertNotIn("\x00", sanitizado)
+
 
 class TestAuthRBACAPI(unittest.TestCase):
     def setUp(self):
@@ -474,6 +596,66 @@ class TestAuthRBACAPI(unittest.TestCase):
         texto_logs = "\n".join(logs.output)
         self.assertNotIn(senha_secreta, texto_logs)
         self.assertNotIn(SEGREDO_TESTE, texto_logs)
+
+    def test_xff_ignorado_sem_proxy_confiavel_e_respeitado_com_proxy_confiavel(self):
+        # Sem proxy confiável configurado, X-Forwarded-For forjado não burla o rate limit
+        for idx in range(3):
+            resp = self.client.post(
+                "/api/auth/login",
+                json={"username": "estudante1", "password": "errada"},
+                headers={"X-Forwarded-For": f"203.0.113.{idx + 1}"},
+            )
+            self.assertEqual(resp.status_code, 401)
+        resp_bloqueado = self.client.post(
+            "/api/auth/login",
+            json={"username": "estudante1", "password": "errada"},
+            headers={"X-Forwarded-For": "203.0.113.99"},
+        )
+        self.assertEqual(resp_bloqueado.status_code, 429)
+
+        # Com 'testclient' configurado como proxy confiável, IPs reais distintos são isolados
+        cfg_proxy = ConfiguracoesSeguranca(
+            jwt_secret_key=SEGREDO_TESTE,
+            jwt_issuer="enade-api-test",
+            jwt_expire_seconds=300,
+            login_max_attempts=2,
+            login_window_seconds=60,
+            trusted_proxies=("testclient",),
+        )
+        app_proxy = criar_app(
+            cliente_es=self.cliente_es,
+            security_config=cfg_proxy,
+            ldap_authenticator=self.ldap_fake,
+            jwt_manager=self.jwt_manager,
+            login_rate_limiter=LimitadorTaxaLogin(max_tentativas=2, janela_segundos=60),
+        )
+        client_proxy = TestClient(app_proxy, raise_server_exceptions=False)
+        for _ in range(2):
+            self.assertEqual(
+                client_proxy.post(
+                    "/api/auth/login",
+                    json={"username": "estudante1", "password": "errada"},
+                    headers={"X-Forwarded-For": "198.51.100.10"},
+                ).status_code,
+                401,
+            )
+        # Mesmo IP real é bloqueado (429), mas outro IP real atrás do proxy continua permitido (401)
+        self.assertEqual(
+            client_proxy.post(
+                "/api/auth/login",
+                json={"username": "estudante1", "password": "errada"},
+                headers={"X-Forwarded-For": "198.51.100.10"},
+            ).status_code,
+            429,
+        )
+        self.assertEqual(
+            client_proxy.post(
+                "/api/auth/login",
+                json={"username": "estudante1", "password": "errada"},
+                headers={"X-Forwarded-For": "198.51.100.20"},
+            ).status_code,
+            401,
+        )
 
     def test_openapi_documenta_bearer_auth_e_rotas_autenticacao(self):
         spec = self.client.get("/openapi.json").json()

@@ -20,6 +20,12 @@ from api.auth.models import Perfil, UsuarioAutenticado
 logger = logging.getLogger(__name__)
 
 
+def _sanitizar_para_log(valor: str, max_len: int = 64) -> str:
+    """Remove quebras de linha e caracteres de controle para evitar log injection."""
+    limpo = "".join(ch if ch.isprintable() and ch not in "\r\n\t" else "?" for ch in valor)
+    return limpo[:max_len]
+
+
 class AutenticacaoLDAPError(Exception):
     """Erro base do cliente LDAP."""
 
@@ -185,7 +191,10 @@ class AutenticadorLDAP:
                 if isinstance(item, dict) and item.get("type") == "searchResEntry"
             ]
             if not ok_busca or len(entradas_usuario) != 1:
-                logger.info("Falha de autenticação LDAP: usuário não encontrado ou ambíguo | uid=%s", uid_limpo)
+                logger.info(
+                    "Falha de autenticação LDAP: usuário não encontrado ou ambíguo | uid=%s",
+                    _sanitizar_para_log(uid_limpo),
+                )
                 raise CredenciaisInvalidasError("Credenciais inválidas.")
 
             user_dn = str(entradas_usuario[0]["dn"])
@@ -216,7 +225,7 @@ class AutenticadorLDAP:
             if not perfis:
                 logger.warning(
                     "Usuário autenticado no LDAP sem perfil autorizado | uid=%s",
-                    uid_limpo,
+                    _sanitizar_para_log(uid_limpo),
                 )
                 raise UsuarioSemPerfilError(
                     "Usuário autenticado não pertence a nenhum grupo autorizado."
@@ -224,7 +233,7 @@ class AutenticadorLDAP:
 
             logger.info(
                 "Autenticação LDAP bem-sucedida | uid=%s perfis=%s",
-                uid_limpo,
+                _sanitizar_para_log(uid_limpo),
                 ",".join(perfis),
             )
             return UsuarioAutenticado(
