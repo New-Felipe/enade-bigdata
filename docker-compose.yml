@@ -86,6 +86,10 @@ services:
     volumes:
       - kdc-data:/var/lib/krb5kdc
       - kdc-keytabs:/var/krb5/keytabs
+      - kdc-keytab-kafka:/var/krb5/isolated/kafka
+      - kdc-keytab-producer:/var/krb5/isolated/producer
+      - kdc-keytab-consumer:/var/krb5/isolated/consumer
+      - kdc-keytab-api:/var/krb5/isolated/api
 
 volumes:
   kafka-data:
@@ -96,3 +100,7 @@ volumes:
   openldap-certs:
   kdc-data:
   kdc-keytabs:
+  kdc-keytab-kafka:
+  kdc-keytab-producer:
+  kdc-keytab-consumer:
+  kdc-keytab-api:

@@ -55,6 +55,12 @@ EOF
         -out "${SRV_CRT}" -days 365 -sha256 -extfile "${EXT_FILE}" >/dev/null 2>&1
 
     rm -f "${SRV_CSR}" "${EXT_FILE}"
+else
+    # Verifica conformidade RFC 5280 da CA existente SEM sobrescrever chaves/certificados em uso
+    if ! openssl x509 -in "${CA_CRT}" -noout -text 2>/dev/null | grep -q "Certificate Sign"; then
+        echo "[openldap] AVISO RFC 5280: CA existente em ${CA_CRT} nao possui extensao keyUsage=keyCertSign." >&2
+        echo "[openldap] AVISO: CA e chave privada preservadas sem sobrescrita automatica. Execute rotacao planejada conforme README.md." >&2
+    fi
 fi
 
 chown -R openldap:openldap "${CERT_DIR}" /var/lib/ldap /etc/ldap/slapd.d /var/run/slapd

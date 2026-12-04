@@ -65,5 +65,15 @@ if [ ! -f "${INIT_MARKER}" ]; then
     echo "[kdc] Base Kerberos ${KRB5_REALM} e keytabs gerados com sucesso."
 fi
 
+# Distribui cada keytab para seu volume isolado por servico (migracao nao destrutiva)
+for svc in kafka producer consumer api; do
+    DEST_DIR="/var/krb5/isolated/${svc}"
+    if [ -d "${DEST_DIR}" ] && [ -f "${KEYTAB_DIR}/${svc}.keytab" ]; then
+        cp "${KEYTAB_DIR}/${svc}.keytab" "${DEST_DIR}/${svc}.keytab"
+        chown "${KAFKA_KEYTAB_UID}:${KAFKA_KEYTAB_GID}" "${DEST_DIR}/${svc}.keytab"
+        chmod 0400 "${DEST_DIR}/${svc}.keytab"
+    fi
+done
+
 kadmind
 exec krb5kdc -n
