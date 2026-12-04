@@ -32,7 +32,10 @@ if [ ! -f "${CA_CRT}" ] || [ ! -f "${SRV_CRT}" ] || [ ! -f "${SRV_KEY}" ]; then
     openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
         -keyout "${CA_KEY}" \
         -out "${CA_CRT}" \
-        -subj "/CN=ENADE Local Dev CA/O=ENADE Big Data" >/dev/null 2>&1
+        -subj "/CN=ENADE Local Dev CA/O=ENADE Big Data" \
+        -addext "basicConstraints=critical,CA:TRUE" \
+        -addext "keyUsage=critical,keyCertSign,cRLSign" \
+        -addext "subjectKeyIdentifier=hash" >/dev/null 2>&1
 
     openssl req -newkey rsa:2048 -nodes \
         -keyout "${SRV_KEY}" \

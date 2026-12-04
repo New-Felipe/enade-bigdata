@@ -1,11 +1,36 @@
 import json
 import logging
+import os
 from pathlib import Path
 
 from kafka import KafkaProducer
 
 TOPICO = "enade-questoes"
 SERVIDOR_KAFKA = "localhost:29092"
+
+
+def carregar_opcoes_kafka_seguranca():
+    """Retorna opções opcionais de segurança SASL/GSSAPI (Kerberos) via ambiente."""
+    protocolo = (os.getenv("KAFKA_SECURITY_PROTOCOL") or "").strip().upper()
+    if not protocolo or protocolo == "PLAINTEXT":
+        return {}
+
+    opcoes = {"security_protocol": protocolo}
+    mecanismo = (os.getenv("KAFKA_SASL_MECHANISM") or "").strip().upper()
+    if mecanismo:
+        opcoes["sasl_mechanism"] = mecanismo
+    if mecanismo == "GSSAPI":
+        opcoes["sasl_kerberos_service_name"] = (
+            os.getenv("KAFKA_SASL_KERBEROS_SERVICE_NAME", "kafka").strip()
+            or "kafka"
+        )
+        dominio = (os.getenv("KAFKA_SASL_KERBEROS_DOMAIN_NAME") or "").strip()
+        if dominio:
+            opcoes["sasl_kerberos_domain_name"] = dominio
+    cafile = (os.getenv("KAFKA_SSL_CAFILE") or "").strip()
+    if cafile:
+        opcoes["ssl_cafile"] = cafile
+    return opcoes
 
 RAIZ_PROJETO = Path(__file__).resolve().parent.parent
 ARQUIVO_QUESTAO = (
@@ -47,10 +72,14 @@ def main():
 
         id_questao = extrair_id_questao(questao)
 
+        servidor = (os.getenv("KAFKA_BOOTSTRAP_SERVERS") or "").strip() or SERVIDOR_KAFKA
+        opcoes_seguranca = carregar_opcoes_kafka_seguranca()
+
         produtor = KafkaProducer(
-            bootstrap_servers=SERVIDOR_KAFKA,
+            bootstrap_servers=servidor,
             acks="all",
             retries=3,
+            **opcoes_seguranca,
         )
 
         resultado = produtor.send(

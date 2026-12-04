@@ -1,0 +1,105 @@
+# Overlay de seguranca servico-a-servico (Issue #51)
+# Uso: docker compose -f docker-compose.yml -f docker-compose.security.yml --env-file .env up -d openldap kdc kafka-krb5 elasticsearch-sec
+# Preserva intactos os servicos e volumes padrao (enade-kafka, enade-elasticsearch, kafka-data, elasticsearch-data).
+
+services:
+  kafka-krb5:
+    image: apache/kafka:3.9.1
+    container_name: enade-kafka-krb5
+    hostname: kafka-krb5
+    depends_on:
+      kdc:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:29094:29094"
+    environment:
+      KAFKA_NODE_ID: 2
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:9094,EXTERNAL://:29094,CONTROLLER://:9095
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-krb5:9094,EXTERNAL://localhost:29094
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:SASL_PLAINTEXT,INTERNAL:SASL_PLAINTEXT,EXTERNAL:SASL_PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 2@kafka-krb5:9095
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_SASL_ENABLED_MECHANISMS: GSSAPI
+      KAFKA_SASL_MECHANISM_INTER_BROKER_PROTOCOL: GSSAPI
+      KAFKA_SASL_MECHANISM_CONTROLLER_PROTOCOL: GSSAPI
+      KAFKA_SASL_KERBEROS_SERVICE_NAME: kafka
+      KAFKA_AUTHORIZER_CLASS_NAME: org.apache.kafka.metadata.authorizer.StandardAuthorizer
+      KAFKA_ALLOW_EVERYONE_IF_NO_ACL_FOUND: "false"
+      KAFKA_SUPER_USERS: User:kafka
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_OPTS: >-
+        -Djava.security.auth.login.config=/etc/kafka/jaas/kafka_server_jaas.conf
+        -Djava.security.krb5.conf=/etc/krb5.conf
+    volumes:
+      - kafka-krb5-data:/var/lib/kafka/data
+      - kdc-keytabs:/var/krb5/keytabs:ro
+      - ./security/kerberos/krb5.conf:/etc/krb5.conf:ro
+      - ./security/kerberos/jaas:/etc/kafka/jaas:ro
+      - ./security/kerberos/configure_kafka_acls.sh:/usr/local/bin/configure_kafka_acls.sh:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "KAFKA_OPTS='-Djava.security.auth.login.config=/etc/kafka/jaas/kafka_server_jaas.conf -Djava.security.krb5.conf=/etc/krb5.conf' /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka-krb5:9094 --command-config /etc/kafka/jaas/client_gssapi.properties >/dev/null 2>&1"
+        ]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 25s
+
+  elasticsearch-sec-certs:
+    image: enade-openldap:bookworm-2.5
+    container_name: enade-elasticsearch-sec-certs
+    user: "0:0"
+    entrypoint:
+      - /bin/bash
+      - -c
+      - "tr -d '\\r' < /usr/local/bin/generate_certs.sh | bash"
+    volumes:
+      - elasticsearch-sec-certs:/certs
+      - ./security/elasticsearch/generate_certs.sh:/usr/local/bin/generate_certs.sh:ro
+      - ./security/elasticsearch/secrets:/public
+
+  elasticsearch-sec:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    container_name: enade-elasticsearch-sec
+    hostname: elasticsearch-sec
+    depends_on:
+      elasticsearch-sec-certs:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:9201:9200"
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "true"
+      xpack.security.enrollment.enabled: "false"
+      xpack.security.http.ssl.enabled: "true"
+      xpack.security.http.ssl.key: /usr/share/elasticsearch/config/certs/http.key
+      xpack.security.http.ssl.certificate: /usr/share/elasticsearch/config/certs/http.crt
+      xpack.security.http.ssl.certificate_authorities: /usr/share/elasticsearch/config/certs/ca.crt
+      xpack.security.transport.ssl.enabled: "false"
+      ELASTIC_PASSWORD: ${ELASTIC_SEC_PASSWORD:?Defina ELASTIC_SEC_PASSWORD no .env}
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    volumes:
+      - elasticsearch-sec-data:/usr/share/elasticsearch/data
+      - elasticsearch-sec-certs:/usr/share/elasticsearch/config/certs:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "curl -s -o /dev/null -w '%{http_code}' --cacert /usr/share/elasticsearch/config/certs/ca.crt https://127.0.0.1:9200 | grep -qE '^(200|401)$'"
+        ]
+      interval: 15s
+      timeout: 10s
+      retries: 12
+      start_period: 30s
+
+volumes:
+  kafka-krb5-data:
+  elasticsearch-sec-data:
+  elasticsearch-sec-certs:
