@@ -1,0 +1,122 @@
+"""Ponto de entrada e fábrica da aplicação FastAPI do ENADE Big Data."""
+
+from contextlib import asynccontextmanager
+import copy
+import logging
+from typing import Any
+
+from fastapi import FastAPI, Request, status
+from fastapi.openapi.utils import get_openapi
+from fastapi.responses import JSONResponse
+
+from api.config import ConfiguracoesAPI, carregar_configuracoes
+from api.elasticsearch_client import (
+    criar_cliente_elasticsearch,
+    encerrar_cliente_elasticsearch,
+)
+from api.routes import router
+from api.schemas import (
+    EXEMPLO_QUESTAO_COM_IMAGENS,
+    EXEMPLO_QUESTAO_DISCURSIVA,
+    EXEMPLO_QUESTAO_OBJETIVA,
+)
+
+logger = logging.getLogger(__name__)
+
+MENSAGEM_ERRO_INTERNO = "Erro interno inesperado ao processar a requisição."
+
+
+def criar_app(
+    config: ConfiguracoesAPI | None = None,
+    cliente_es: Any = None,
+) -> FastAPI:
+    """Cria e configura a instância da aplicação FastAPI."""
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI):
+        if getattr(application.state, "es_client", None) is None:
+            cfg = getattr(application.state, "config", None) or carregar_configuracoes()
+            application.state.config = cfg
+            application.state.es_client = criar_cliente_elasticsearch(cfg)
+            application.state.es_client_gerenciado = True
+
+        try:
+            yield
+        finally:
+            if getattr(application.state, "es_client_gerenciado", False):
+                encerrar_cliente_elasticsearch(application.state.es_client)
+                application.state.es_client = None
+                application.state.es_client_gerenciado = False
+
+    application = FastAPI(
+        title="ENADE Big Data API",
+        version="0.1.0",
+        description=(
+            "API REST para consulta, recuperação e estatísticas de questões "
+            "do ENADE indexadas no Elasticsearch."
+        ),
+        lifespan=lifespan,
+    )
+
+    application.state.config = config
+    application.state.es_client = cliente_es
+    application.state.es_client_gerenciado = False
+
+    @application.exception_handler(Exception)
+    async def tratar_erro_interno(request: Request, exc: Exception) -> JSONResponse:
+        logger.exception(
+            "Erro interno inesperado ao processar %s %s",
+            request.method,
+            request.url.path,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"detail": MENSAGEM_ERRO_INTERNO},
+        )
+
+    application.include_router(router)
+
+    def custom_openapi() -> dict[str, Any]:
+        if application.openapi_schema is not None:
+            return application.openapi_schema
+
+        schema = get_openapi(
+            title=application.title,
+            version=application.version,
+            description=application.description,
+            routes=application.routes,
+        )
+
+        # Preserva campos explicitamente nulos (ex.: gabarito=null em discursivas),
+        # que o FastAPI remove ao serializar respostas OpenAPI com exclude_none=True.
+        exemplos_por_id = (
+            schema.get("paths", {})
+            .get("/api/questoes/{questao_id}", {})
+            .get("get", {})
+            .get("responses", {})
+            .get("200", {})
+            .get("content", {})
+            .get("application/json", {})
+            .get("examples", {})
+        )
+        if "objetiva" in exemplos_por_id:
+            exemplos_por_id["objetiva"]["value"] = copy.deepcopy(
+                EXEMPLO_QUESTAO_OBJETIVA
+            )
+        if "discursiva" in exemplos_por_id:
+            exemplos_por_id["discursiva"]["value"] = copy.deepcopy(
+                EXEMPLO_QUESTAO_DISCURSIVA
+            )
+        if "com_imagens" in exemplos_por_id:
+            exemplos_por_id["com_imagens"]["value"] = copy.deepcopy(
+                EXEMPLO_QUESTAO_COM_IMAGENS
+            )
+
+        application.openapi_schema = schema
+        return application.openapi_schema
+
+    application.openapi = custom_openapi
+    return application
+
+
+app = criar_app()

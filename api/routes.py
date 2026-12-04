@@ -1,0 +1,395 @@
+"""Rotas HTTP da API REST ENADE Big Data."""
+
+import logging
+from typing import Annotated, Any, Literal
+
+from elasticsearch.exceptions import ApiError, NotFoundError, TransportError
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from pydantic import StringConstraints
+
+from api.elasticsearch_client import obter_cliente_elasticsearch
+from api.schemas import (
+    AgregacaoAnoItem,
+    AgregacaoTextoItem,
+    BuscaQuestoesResponse,
+    EXEMPLO_BUSCA_QUESTOES,
+    EXEMPLO_ESTATISTICAS,
+    EXEMPLO_QUESTAO_COM_IMAGENS,
+    EXEMPLO_QUESTAO_DISCURSIVA,
+    EXEMPLO_QUESTAO_OBJETIVA,
+    ErroResponse,
+    EstatisticasResponse,
+    FiltrosBuscaResponse,
+    HealthResponse,
+    QuestaoBuscaItem,
+    QuestaoSchema,
+)
+from consumer.consultas import agregar_questoes, buscar_questoes
+from consumer.indexacao import INDICE_QUESTOES
+
+logger = logging.getLogger(__name__)
+
+MENSAGEM_QUESTAO_NAO_ENCONTRADA = "Questão não encontrada."
+MENSAGEM_ES_INDISPONIVEL = "Serviço de busca temporariamente indisponível."
+DESCRICAO_503_OPENAPI = (
+    "Elasticsearch indisponível ou índice `enade-questoes` inexistente/indisponível."
+)
+PADRAO_QUESTAO_ID = r"^[A-Za-z0-9][A-Za-z0-9-]{2,127}$"
+
+TextoObrigatorio = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1),
+]
+TextoOpcional = (
+    Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] | None
+)
+
+router = APIRouter()
+
+
+def _extrair_tipo_erro_es(erro: ApiError) -> str | None:
+    body = getattr(erro, "body", None)
+    if isinstance(body, dict):
+        detalhe = body.get("error")
+        if isinstance(detalhe, dict):
+            tipo = detalhe.get("type")
+            if isinstance(tipo, str):
+                return tipo
+    return None
+
+
+def _tratar_erro_elasticsearch(operacao: str, erro: Exception) -> HTTPException:
+    if isinstance(erro, ApiError):
+        logger.error(
+            "Erro da API Elasticsearch durante %s | status=%s tipo=%s",
+            operacao,
+            getattr(erro, "status_code", "desconhecido"),
+            _extrair_tipo_erro_es(erro) or type(erro).__name__,
+        )
+    else:
+        logger.error(
+            "Falha de comunicação com Elasticsearch durante %s | erro=%s",
+            operacao,
+            type(erro).__name__,
+        )
+
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail=MENSAGEM_ES_INDISPONIVEL,
+    )
+
+
+def _extrair_total_hits(resposta: Any) -> int:
+    hits_bloco = resposta.get("hits", {}) if hasattr(resposta, "get") else {}
+    total_bloco = hits_bloco.get("total", 0)
+    if isinstance(total_bloco, dict):
+        return int(total_bloco.get("value", 0))
+    if isinstance(total_bloco, int):
+        return total_bloco
+    return 0
+
+
+def _normalizar_highlight(highlight: Any) -> dict[str, list[str]]:
+    if not isinstance(highlight, dict):
+        return {}
+    return {
+        str(campo): [str(trecho) for trecho in trechos]
+        for campo, trechos in highlight.items()
+        if isinstance(trechos, list)
+    }
+
+
+def _converter_hit_para_item(hit: Any) -> QuestaoBuscaItem:
+    source = dict(hit.get("_source") or {})
+    if "id" not in source and "_id" in hit:
+        source["id"] = hit["_id"]
+
+    questao = QuestaoSchema.model_validate(source)
+    score_bruto = hit.get("_score")
+    score = float(score_bruto) if score_bruto is not None else None
+
+    return QuestaoBuscaItem(
+        score=score,
+        highlight=_normalizar_highlight(hit.get("highlight")),
+        questao=questao,
+    )
+
+
+@router.get(
+    "/health",
+    response_model=HealthResponse,
+    tags=["Monitoramento"],
+    summary="Verifica a disponibilidade da API",
+    description=(
+        "Retorna o estado operacional básico do processo HTTP da API, "
+        "de forma independente da disponibilidade do Elasticsearch."
+    ),
+)
+def healthcheck() -> HealthResponse:
+    return HealthResponse(status="ok", service="enade-api")
+
+
+@router.get(
+    "/api/questoes",
+    response_model=BuscaQuestoesResponse,
+    tags=["Questões"],
+    summary="Busca textual de questões ENADE",
+    description=(
+        "Executa busca textual no enunciado das questões indexadas no Elasticsearch, "
+        "com suporte a filtros opcionais por ano, curso e tipo de questão."
+    ),
+    responses={
+        200: {
+            "description": "Busca executada com sucesso.",
+            "content": {
+                "application/json": {
+                    "example": EXEMPLO_BUSCA_QUESTOES,
+                }
+            },
+        },
+        503: {
+            "model": ErroResponse,
+            "description": DESCRICAO_503_OPENAPI,
+            "content": {
+                "application/json": {
+                    "example": {"detail": MENSAGEM_ES_INDISPONIVEL},
+                }
+            },
+        },
+    },
+)
+def listar_questoes(
+    termo: Annotated[
+        TextoObrigatorio,
+        Query(
+            description="Termo de busca textual no enunciado das questões.",
+            examples=["banco de dados"],
+        ),
+    ],
+    ano: Annotated[
+        int | None,
+        Query(
+            ge=2004,
+            le=2100,
+            description="Filtra pelo ano da edição do ENADE (mínimo 2004).",
+            examples=[2023],
+        ),
+    ] = None,
+    curso: Annotated[
+        TextoOpcional,
+        Query(
+            description="Filtra pelo nome padronizado do curso (ex.: Sistemas de Informação).",
+            examples=["Sistemas de Informação"],
+        ),
+    ] = None,
+    tipo_questao: Annotated[
+        Literal["objetiva", "discursiva"] | None,
+        Query(
+            description="Filtra pelo formato da questão (`objetiva` ou `discursiva`).",
+            examples=["objetiva"],
+        ),
+    ] = None,
+    limite: Annotated[
+        int,
+        Query(
+            ge=1,
+            le=50,
+            description="Número máximo de questões retornadas (padrão 10, máximo 50).",
+            examples=[10],
+        ),
+    ] = 10,
+    cliente: Any = Depends(obter_cliente_elasticsearch),
+) -> BuscaQuestoesResponse:
+    try:
+        resposta = buscar_questoes(
+            cliente,
+            termo,
+            tamanho=limite,
+            ano=ano,
+            curso=curso,
+            tipo_questao=tipo_questao,
+        )
+    except (TransportError, ApiError) as erro:
+        raise _tratar_erro_elasticsearch("busca de questões", erro) from erro
+
+    hits_lista = resposta.get("hits", {}).get("hits", [])
+    resultados = [_converter_hit_para_item(hit) for hit in hits_lista]
+
+    return BuscaQuestoesResponse(
+        total=_extrair_total_hits(resposta),
+        quantidade=len(resultados),
+        limite=limite,
+        termo=termo,
+        filtros=FiltrosBuscaResponse(
+            ano=ano,
+            curso=curso,
+            tipo_questao=tipo_questao,
+        ),
+        resultados=resultados,
+    )
+
+
+@router.get(
+    "/api/questoes/{questao_id}",
+    response_model=QuestaoSchema,
+    tags=["Questões"],
+    summary="Recupera uma questão por identificador",
+    description=(
+        "Recupera o documento estruturado de uma questão específica no índice "
+        "`enade-questoes` a partir do seu identificador determinístico."
+    ),
+    responses={
+        200: {
+            "description": "Questão encontrada.",
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "objetiva": {
+                            "summary": "Questão objetiva com 5 alternativas",
+                            "value": EXEMPLO_QUESTAO_OBJETIVA,
+                        },
+                        "discursiva": {
+                            "summary": "Questão discursiva sem alternativas",
+                            "value": EXEMPLO_QUESTAO_DISCURSIVA,
+                        },
+                        "com_imagens": {
+                            "summary": "Questão com imagens no enunciado e alternativas gráficas/mistas",
+                            "value": EXEMPLO_QUESTAO_COM_IMAGENS,
+                        },
+                    }
+                }
+            },
+        },
+        404: {
+            "model": ErroResponse,
+            "description": "Questão não encontrada no índice.",
+            "content": {
+                "application/json": {
+                    "example": {"detail": MENSAGEM_QUESTAO_NAO_ENCONTRADA},
+                }
+            },
+        },
+        503: {
+            "model": ErroResponse,
+            "description": DESCRICAO_503_OPENAPI,
+            "content": {
+                "application/json": {
+                    "example": {"detail": MENSAGEM_ES_INDISPONIVEL},
+                }
+            },
+        },
+    },
+)
+def obter_questao_por_id(
+    questao_id: Annotated[
+        str,
+        Path(
+            min_length=3,
+            max_length=128,
+            pattern=PADRAO_QUESTAO_ID,
+            description=(
+                "Identificador único da questão "
+                "(ex.: enade-sistemas-de-informacao-2023-ce-obj-q01)."
+            ),
+            examples=["enade-sistemas-de-informacao-2023-ce-obj-q01"],
+        ),
+    ],
+    cliente: Any = Depends(obter_cliente_elasticsearch),
+) -> QuestaoSchema:
+    try:
+        resposta = cliente.get(index=INDICE_QUESTOES, id=questao_id)
+    except NotFoundError as erro:
+        if _extrair_tipo_erro_es(erro) == "index_not_found_exception":
+            raise _tratar_erro_elasticsearch("consulta por ID", erro) from erro
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=MENSAGEM_QUESTAO_NAO_ENCONTRADA,
+        ) from erro
+    except (TransportError, ApiError) as erro:
+        raise _tratar_erro_elasticsearch("consulta por ID", erro) from erro
+
+    if resposta.get("found") is False or not resposta.get("_source"):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=MENSAGEM_QUESTAO_NAO_ENCONTRADA,
+        )
+
+    source = dict(resposta["_source"])
+    source.setdefault("id", resposta.get("_id", questao_id))
+    return QuestaoSchema.model_validate(source)
+
+
+@router.get(
+    "/api/estatisticas",
+    response_model=EstatisticasResponse,
+    tags=["Estatísticas"],
+    summary="Estatísticas agregadas do acervo",
+    description=(
+        "Retorna contagens agregadas das questões indexadas agrupadas por ano, "
+        "curso e tipo de questão."
+    ),
+    responses={
+        200: {
+            "description": "Estatísticas calculadas com sucesso.",
+            "content": {
+                "application/json": {
+                    "example": EXEMPLO_ESTATISTICAS,
+                }
+            },
+        },
+        503: {
+            "model": ErroResponse,
+            "description": DESCRICAO_503_OPENAPI,
+            "content": {
+                "application/json": {
+                    "example": {"detail": MENSAGEM_ES_INDISPONIVEL},
+                }
+            },
+        },
+    },
+)
+def obter_estatisticas(
+    cliente: Any = Depends(obter_cliente_elasticsearch),
+) -> EstatisticasResponse:
+    try:
+        resposta = agregar_questoes(cliente)
+    except (TransportError, ApiError) as erro:
+        raise _tratar_erro_elasticsearch("agregação de estatísticas", erro) from erro
+
+    agregacoes = resposta.get("aggregations", {})
+
+    por_ano = [
+        AgregacaoAnoItem(
+            chave=int(bucket["key"]),
+            quantidade=int(bucket["doc_count"]),
+        )
+        for bucket in agregacoes.get("por_ano", {}).get("buckets", [])
+    ]
+    por_curso = [
+        AgregacaoTextoItem(
+            chave=str(bucket["key"]),
+            quantidade=int(bucket["doc_count"]),
+        )
+        for bucket in agregacoes.get("por_curso", {}).get("buckets", [])
+    ]
+    por_tipo = [
+        AgregacaoTextoItem(
+            chave=str(bucket["key"]),
+            quantidade=int(bucket["doc_count"]),
+        )
+        for bucket in agregacoes.get("por_tipo", {}).get("buckets", [])
+    ]
+
+    if "hits" in resposta and isinstance(resposta["hits"], dict):
+        total_questoes = _extrair_total_hits(resposta)
+    elif por_tipo:
+        total_questoes = sum(item.quantidade for item in por_tipo)
+    else:
+        total_questoes = sum(item.quantidade for item in por_ano)
+
+    return EstatisticasResponse(
+        total_questoes=total_questoes,
+        por_ano=por_ano,
+        por_curso=por_curso,
+        por_tipo=por_tipo,
+    )

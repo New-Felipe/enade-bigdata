@@ -43,7 +43,8 @@ Essas funcionalidades fazem parte da arquitetura planejada e ainda não estão i
 - Redis
 - Docker / Docker Compose
 - LDAP e Kerberos (planejados)
-- FastAPI (planejado)
+- FastAPI 0.165.0 / Uvicorn 0.54.0 / Pydantic
+- HTTPX 0.28.1 (testes HTTP)
 - Frontend web (a definir)
 
 ## Estrutura do projeto
@@ -51,6 +52,12 @@ Essas funcionalidades fazem parte da arquitetura planejada e ainda não estão i
 ```text
 .
 ├── api/
+│   ├── __init__.py
+│   ├── config.py
+│   ├── elasticsearch_client.py
+│   ├── main.py
+│   ├── routes.py
+│   └── schemas.py
 ├── consumer/
 │   ├── consultas.py
 │   ├── consumir_questoes.py
@@ -86,6 +93,7 @@ Essas funcionalidades fazem parte da arquitetura planejada e ainda não estão i
 │   ├── kerberos/
 │   └── ldap/
 ├── tests/
+│   ├── test_api.py
 │   ├── test_consultas_elasticsearch.py
 │   └── test_consumer_kafka.py
 ├── .env.example
@@ -151,6 +159,20 @@ de persistência, identificando os documentos pelo ID da questão.
 - Highlight para destacar os termos encontrados.
 - Agregações estatísticas por ano, curso e tipo de questão.
 - Testes automatizados de consultas e integração com Kafka.
+
+### API REST com FastAPI — Issue #50 (primeira entrega)
+
+- Aplicação HTTP em FastAPI com schemas Pydantic aderentes ao modelo canônico de questões ENADE.
+- Reaproveitamento direto das consultas e agregações em `consumer/consultas.py` e do índice `enade-questoes`.
+- Endpoint `GET /health` para verificação de disponibilidade da API, independente do Elasticsearch.
+- Endpoint `GET /api/questoes` para busca textual por enunciado com filtros opcionais (`ano`, `curso`, `tipo_questao`), `limite` (padrão 10, máximo 50), `score` e `highlight`.
+- Endpoint `GET /api/questoes/{questao_id}` para recuperação individual por identificador, com validação de formato e retorno HTTP 404 para questões inexistentes.
+- Endpoint `GET /api/estatisticas` para agregações por ano, curso e tipo de questão.
+- Tratamento controlado de erros HTTP (404, 422, 503 e 500) sem exposição de stack traces ou dados sensíveis; HTTP 503 indica indisponibilidade do Elasticsearch ou ausência/indisponibilidade do índice `enade-questoes`.
+- Configuração por variáveis de ambiente para URL, timeout e retentativas do cliente Elasticsearch.
+- Documentação interativa OpenAPI/Swagger (`/docs` e `/openapi.json`) com exemplos compatíveis com o schema canônico.
+
+Cache com Redis, gestão de sessões, exportação e autenticação permanecem planejados para etapas posteriores.
 
 ## Funcionalidades planejadas
 
@@ -370,6 +392,42 @@ As agregações utilizam os campos estruturados do índice para produzir contage
 
 Os resultados dependem dos documentos já indexados.
 
+### 8. Executar a API REST
+
+A primeira entrega da API REST está implementada no pacote `api/`.
+
+**Pré-requisito:** o Elasticsearch deve estar acessível e o índice `enade-questoes` deve estar criado (conforme a seção 3.1) antes de executar consultas. Caso o Elasticsearch esteja indisponível ou o índice `enade-questoes` não exista/esteja indisponível, os endpoints de consulta (`/api/questoes`, `/api/questoes/{questao_id}` e `/api/estatisticas`) retornam HTTP 503 sem expor detalhes internos, enquanto `GET /health` permanece respondendo HTTP 200.
+
+Variáveis de ambiente opcionais suportadas:
+
+- `ELASTICSEARCH_URL` (padrão: `http://127.0.0.1:9200`)
+- `ELASTICSEARCH_REQUEST_TIMEOUT` (padrão: `5.0` segundos)
+- `ELASTICSEARCH_MAX_RETRIES` (padrão: `0`)
+- `ELASTICSEARCH_RETRY_ON_TIMEOUT` (padrão: `false`)
+
+Para iniciar o servidor localmente na raiz do repositório:
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn api.main:app --host 127.0.0.1 --port 8000
+```
+
+Endpoints disponíveis:
+
+- `GET /health`: verificação de disponibilidade do processo HTTP da API.
+- `GET /api/questoes?termo=<texto>&ano=<ano>&curso=<curso>&tipo_questao=<objetiva|discursiva>&limite=<1..50>`: busca textual com filtros e destaque.
+- `GET /api/questoes/{questao_id}`: recuperação de questão individual pelo identificador.
+- `GET /api/estatisticas`: estatísticas agregadas por ano, curso e tipo de questão.
+- `GET /docs` e `GET /openapi.json`: documentação interativa Swagger e especificação OpenAPI.
+
+Exemplos de consulta via PowerShell:
+
+```powershell
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/health"
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/questoes?termo=bancos&ano=2023&tipo_questao=objetiva&limite=10"
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/questoes/enade-sistemas-de-informacao-2023-ce-obj-q01"
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/estatisticas"
+```
+
 ## Confiabilidade e tratamento de falhas
 
 ### Dead Letter Queue (DLQ)
@@ -555,13 +613,34 @@ Cenários cobertos:
 
 **Resultado: 3 testes de consultas aprovados.**
 
+### Testes automatizados da API REST
+
+Executar:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -p "test_api.py" -v
+```
+
+Cenários cobertos:
+
+1. Verificação de `/health` independente do Elasticsearch.
+2. Busca textual válida com preservação de campos, `score`, `highlight` e ocultação de metadados internos do Elasticsearch.
+3. Busca sem resultados e filtros individuais/combinados por `ano`, `curso`, `tipo_questao` e `limite` (padrão 10, mínimo 1, máximo 50).
+4. Validação de entradas inválidas (HTTP 422) em `termo`, `ano`, `curso`, `tipo_questao`, `limite` e `questao_id`.
+5. Recuperação por ID para questões objetivas e discursivas, e retorno HTTP 404 para IDs inexistentes.
+6. Agregações estatísticas válidas e com índice vazio.
+7. Indisponibilidade do Elasticsearch, índice ausente e erro interno inesperado (HTTP 503 e 500) sem vazamento de detalhes internos.
+8. Compatibilidade com `ObjectApiResponse`, ciclo de vida (`lifespan`), configurações por variáveis de ambiente (incluindo rejeição de timeouts não finitos), sanitização de URL, preservação de `imagens_enunciado` e alternativas textuais, exclusivamente gráficas ou mistas, conformidade da serialização com o JSON Schema canônico e validação dos exemplos OpenAPI.
+
+**Resultado: 31 testes automatizados da API aprovados.**
+
 ### Executar todos os testes
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-**Resultado da validação em 19/11/2026: 22 testes executados, 22 aprovados.**
+**Resultado da suíte completa (`tests/`): 53 testes executados, 53 aprovados (19 de Kafka, 3 de consultas Elasticsearch e 31 da API REST).**
 
 Também foram realizados testes funcionais com Kafka e Elasticsearch reais,
 incluindo indexação, consultas, filtros, agregações, prevenção de documentos
