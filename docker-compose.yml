@@ -67,6 +67,26 @@ services:
       - openldap-certs:/etc/ldap/certs
       - ./security/ldap/secrets:/etc/ldap/public
 
+  kdc:
+    build:
+      context: ./security/kerberos
+      dockerfile: Dockerfile
+    image: enade-kdc:bookworm-mit
+    container_name: enade-kdc
+    hostname: kdc
+    ports:
+      - "127.0.0.1:88:88/tcp"
+      - "127.0.0.1:88:88/udp"
+    environment:
+      KRB5_REALM: ${KRB5_REALM:-ENADE.LOCAL}
+      KRB5_MASTER_KEY: ${KRB5_MASTER_KEY:?Defina KRB5_MASTER_KEY no .env}
+      KRB5_ADMIN_PASSWORD: ${KRB5_ADMIN_PASSWORD:?Defina KRB5_ADMIN_PASSWORD no .env}
+      KRB5_TEST_USER: ${KRB5_TEST_USER:-teste_krb}
+      KRB5_TEST_USER_PASSWORD: ${KRB5_TEST_USER_PASSWORD:-}
+    volumes:
+      - kdc-data:/var/lib/krb5kdc
+      - kdc-keytabs:/var/krb5/keytabs
+
 volumes:
   kafka-data:
   elasticsearch-data:
@@ -74,3 +94,5 @@ volumes:
   openldap-data:
   openldap-config:
   openldap-certs:
+  kdc-data:
+  kdc-keytabs:
