@@ -1,0 +1,497 @@
+"""Testes unitários e HTTP (TestClient) de autenticação LDAP, JWT e RBAC (Issue #51)."""
+
+import base64
+import json
+import logging
+import os
+from pathlib import Path
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+from fastapi.testclient import TestClient
+import jwt
+
+from api.auth.config import ConfiguracoesSeguranca, carregar_configuracoes_seguranca
+from api.auth.ldap_client import (
+    AutenticadorLDAP,
+    CredenciaisInvalidasError,
+    LDAPIndisponivelError,
+    UsuarioSemPerfilError,
+)
+from api.auth.models import UsuarioAutenticado
+from api.auth.rate_limit import LimitadorTaxaLogin, LimiteTentativasExcedidoError
+from api.auth.tokens import GerenciadorJWT, TokenInvalidoError
+from api.main import criar_app
+
+RAIZ = Path(__file__).resolve().parents[1]
+QUESTAO_OBJETIVA = json.loads(
+    (RAIZ / "docs" / "exemplos" / "questao-objetiva.json").read_text(encoding="utf-8")
+)
+SEGREDO_TESTE = "segredo-super-seguro-enade-issue-51-com-mais-de-32-chars"
+
+
+class _FakeLDAPAuthenticator:
+    """Autenticador LDAP em memória para testes determinísticos de fluxo HTTP/RBAC."""
+
+    def __init__(self) -> None:
+        self.usuarios = {
+            "estudante1": ("senha-est-123", ("estudante",)),
+            "professor1": ("senha-prof-456", ("professor",)),
+            "semgrupo": ("senha-sem-789", ()),
+        }
+        self.indisponivel = False
+
+    def autenticar(self, username: str, password: str) -> UsuarioAutenticado:
+        if self.indisponivel:
+            raise LDAPIndisponivelError("Servidor LDAP fora do ar.")
+        registro = self.usuarios.get(username)
+        if registro is None or registro[0] != password:
+            raise CredenciaisInvalidasError("Credenciais inválidas.")
+        perfis = registro[1]
+        if not perfis:
+            raise UsuarioSemPerfilError("Usuário sem grupo autorizado.")
+        return UsuarioAutenticado(username=username, perfis=perfis)
+
+
+def _mock_elasticsearch() -> Mock:
+    cliente = Mock()
+    cliente.search.return_value = {
+        "hits": {
+            "total": {"value": 1, "relation": "eq"},
+            "hits": [
+                {
+                    "_id": QUESTAO_OBJETIVA["id"],
+                    "_score": 1.0,
+                    "_source": dict(QUESTAO_OBJETIVA),
+                    "highlight": {"enunciado": ["<em>banco</em>"]},
+                }
+            ],
+        },
+        "aggregations": {
+            "por_ano": {"buckets": [{"key": 2023, "doc_count": 1}]},
+            "por_curso": {
+                "buckets": [{"key": "Sistemas de Informação", "doc_count": 1}]
+            },
+            "por_tipo": {"buckets": [{"key": "objetiva", "doc_count": 1}]},
+        },
+    }
+    cliente.get.return_value = {
+        "_id": QUESTAO_OBJETIVA["id"],
+        "found": True,
+        "_source": dict(QUESTAO_OBJETIVA),
+    }
+    return cliente
+
+
+class TestSegurancaJWTConfigRateLimit(unittest.TestCase):
+    def test_jwt_rejeita_segredo_curto(self):
+        with self.assertRaises(ValueError):
+            GerenciadorJWT(secret_key="curto-demais")
+
+    def test_jwt_emite_valida_e_nao_expoe_senha(self):
+        gerenciador = GerenciadorJWT(
+            secret_key=SEGREDO_TESTE,
+            issuer="enade-api-test",
+            expire_seconds=120,
+        )
+        usuario = UsuarioAutenticado(username="estudante1", perfis=("estudante",))
+        token, expira = gerenciador.emitir_token(usuario)
+        self.assertEqual(expira, 120)
+
+        payload_raw = jwt.decode(
+            token,
+            SEGREDO_TESTE,
+            algorithms=["HS256"],
+            issuer="enade-api-test",
+        )
+        self.assertEqual(payload_raw["sub"], "estudante1")
+        self.assertEqual(payload_raw["roles"], ["estudante"])
+        self.assertIn("exp", payload_raw)
+        self.assertIn("iat", payload_raw)
+        self.assertNotIn("password", payload_raw)
+        self.assertNotIn("senha", payload_raw)
+
+        validado = gerenciador.validar_token(token)
+        self.assertEqual(validado.username, "estudante1")
+        self.assertEqual(validado.perfis, ("estudante",))
+
+    def test_jwt_rejeita_expirado_adulterado_alg_none_e_issuer_invalido(self):
+        gerenciador = GerenciadorJWT(
+            secret_key=SEGREDO_TESTE,
+            issuer="enade-api-test",
+            expire_seconds=60,
+        )
+        agora = int(time.time())
+
+        # Token expirado
+        token_expirado = jwt.encode(
+            {
+                "sub": "professor1",
+                "roles": ["professor"],
+                "iss": "enade-api-test",
+                "iat": agora - 120,
+                "exp": agora - 10,
+            },
+            SEGREDO_TESTE,
+            algorithm="HS256",
+        )
+        with self.assertRaises(TokenInvalidoError):
+            gerenciador.validar_token(token_expirado)
+
+        # Token assinado com outro segredo (adulterado)
+        token_outra_chave = jwt.encode(
+            {
+                "sub": "professor1",
+                "roles": ["professor"],
+                "iss": "enade-api-test",
+                "iat": agora,
+                "exp": agora + 60,
+            },
+            "outro-segredo-completamente-diferente-32-bytes",
+            algorithm="HS256",
+        )
+        with self.assertRaises(TokenInvalidoError):
+            gerenciador.validar_token(token_outra_chave)
+
+        # Token alg: none
+        header_none = (
+            base64.urlsafe_b64encode(
+                json.dumps({"alg": "none", "typ": "JWT"}).encode("utf-8")
+            )
+            .decode("ascii")
+            .rstrip("=")
+        )
+        payload_none = (
+            base64.urlsafe_b64encode(
+                json.dumps(
+                    {
+                        "sub": "professor1",
+                        "roles": ["professor"],
+                        "iss": "enade-api-test",
+                        "iat": agora,
+                        "exp": agora + 60,
+                    }
+                ).encode("utf-8")
+            )
+            .decode("ascii")
+            .rstrip("=")
+        )
+        token_alg_none = f"{header_none}.{payload_none}."
+        with self.assertRaises(TokenInvalidoError):
+            gerenciador.validar_token(token_alg_none)
+
+        # Token com algoritmo divergente (HS512)
+        token_hs512 = jwt.encode(
+            {
+                "sub": "professor1",
+                "roles": ["professor"],
+                "iss": "enade-api-test",
+                "iat": agora,
+                "exp": agora + 60,
+            },
+            SEGREDO_TESTE,
+            algorithm="HS512",
+        )
+        with self.assertRaises(TokenInvalidoError):
+            gerenciador.validar_token(token_hs512)
+
+        # Token com issuer diferente
+        token_outro_iss = jwt.encode(
+            {
+                "sub": "professor1",
+                "roles": ["professor"],
+                "iss": "outro-emissor",
+                "iat": agora,
+                "exp": agora + 60,
+            },
+            SEGREDO_TESTE,
+            algorithm="HS256",
+        )
+        with self.assertRaises(TokenInvalidoError):
+            gerenciador.validar_token(token_outro_iss)
+
+        # Token com perfil inexistente
+        token_perfil_invalido = jwt.encode(
+            {
+                "sub": "professor1",
+                "roles": ["admin_falso"],
+                "iss": "enade-api-test",
+                "iat": agora,
+                "exp": agora + 60,
+            },
+            SEGREDO_TESTE,
+            algorithm="HS256",
+        )
+        with self.assertRaises(TokenInvalidoError):
+            gerenciador.validar_token(token_perfil_invalido)
+
+    def test_config_rejeita_ldap_sem_tls_e_jwt_sem_segredo(self):
+        with patch.dict(
+            os.environ,
+            {
+                "LDAP_URL": "ldap://openldap:389",
+                "LDAP_USE_STARTTLS": "false",
+                "JWT_SECRET_KEY": SEGREDO_TESTE,
+            },
+            clear=True,
+        ):
+            with self.assertRaises(ValueError):
+                carregar_configuracoes_seguranca()
+
+        with patch.dict(
+            os.environ,
+            {
+                "LDAP_URL": "ldaps://openldap:636",
+            },
+            clear=True,
+        ):
+            with self.assertRaises(ValueError):
+                carregar_configuracoes_seguranca()
+
+        cfg_insegura = ConfiguracoesSeguranca(
+            ldap_url="ldap://openldap:389",
+            ldap_use_starttls=False,
+            ldap_allow_insecure_test=False,
+            jwt_secret_key=SEGREDO_TESTE,
+        )
+        with self.assertRaises(ValueError):
+            AutenticadorLDAP(cfg_insegura)
+
+    def test_rate_limit_bloqueia_tentativas_e_limpa_no_sucesso(self):
+        limitador = LimitadorTaxaLogin(max_tentativas=2, janela_segundos=60)
+        limitador.verificar_permitido("10.0.0.1", "estudante1")
+        limitador.registrar_falha("10.0.0.1", "estudante1")
+        limitador.verificar_permitido("10.0.0.1", "estudante1")
+        limitador.registrar_falha("10.0.0.1", "estudante1")
+        with self.assertRaises(LimiteTentativasExcedidoError):
+            limitador.verificar_permitido("10.0.0.1", "estudante1")
+
+        limitador.registrar_sucesso("10.0.0.1", "estudante1")
+        limitador.verificar_permitido("10.0.0.1", "estudante1")
+
+
+class TestAuthRBACAPI(unittest.TestCase):
+    def setUp(self):
+        self.cliente_es = _mock_elasticsearch()
+        self.ldap_fake = _FakeLDAPAuthenticator()
+        self.security_config = ConfiguracoesSeguranca(
+            jwt_secret_key=SEGREDO_TESTE,
+            jwt_issuer="enade-api-test",
+            jwt_expire_seconds=300,
+            login_max_attempts=3,
+            login_window_seconds=60,
+        )
+        self.jwt_manager = GerenciadorJWT(
+            secret_key=self.security_config.jwt_secret_key,
+            issuer=self.security_config.jwt_issuer,
+            expire_seconds=self.security_config.jwt_expire_seconds,
+        )
+        self.rate_limiter = LimitadorTaxaLogin(max_tentativas=3, janela_segundos=60)
+        self.app = criar_app(
+            cliente_es=self.cliente_es,
+            security_config=self.security_config,
+            ldap_authenticator=self.ldap_fake,
+            jwt_manager=self.jwt_manager,
+            login_rate_limiter=self.rate_limiter,
+        )
+        self.client = TestClient(self.app, raise_server_exceptions=False)
+
+    def _fazer_login(self, username: str, password: str) -> str:
+        resp = self.client.post(
+            "/api/auth/login",
+            json={"username": username, "password": password},
+        )
+        self.assertEqual(resp.status_code, 200, resp.text)
+        return resp.json()["access_token"]
+
+    def test_health_permanece_publico_sem_token(self):
+        resp = self.client.get("/health")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json(), {"status": "ok", "service": "enade-api"})
+
+    def test_rotas_protegidas_retornam_401_sem_token_ou_com_token_invalido(self):
+        rotas = [
+            ("/api/auth/me", {}),
+            ("/api/questoes", {"termo": "banco"}),
+            (f"/api/questoes/{QUESTAO_OBJETIVA['id']}", {}),
+            ("/api/estatisticas", {}),
+        ]
+        for rota, params in rotas:
+            with self.subTest(rota=rota, caso="sem_token"):
+                resp = self.client.get(rota, params=params)
+                self.assertEqual(resp.status_code, 401)
+                self.assertEqual(resp.headers.get("www-authenticate"), "Bearer")
+
+            with self.subTest(rota=rota, caso="token_malformado"):
+                resp = self.client.get(
+                    rota,
+                    params=params,
+                    headers={"Authorization": "Bearer token.invalido.aqui"},
+                )
+                self.assertEqual(resp.status_code, 401)
+
+    def test_login_valido_estudante_e_rbac_matriz_completa(self):
+        resp_login = self.client.post(
+            "/api/auth/login",
+            json={"username": "estudante1", "password": "senha-est-123"},
+        )
+        self.assertEqual(resp_login.status_code, 200)
+        dados = resp_login.json()
+        self.assertEqual(dados["token_type"], "bearer")
+        self.assertEqual(dados["username"], "estudante1")
+        self.assertEqual(dados["perfis"], ["estudante"])
+        self.assertEqual(dados["expires_in"], 300)
+
+        headers = {"Authorization": f"Bearer {dados['access_token']}"}
+
+        # /api/auth/me
+        resp_me = self.client.get("/api/auth/me", headers=headers)
+        self.assertEqual(resp_me.status_code, 200)
+        self.assertEqual(
+            resp_me.json(), {"username": "estudante1", "perfis": ["estudante"]}
+        )
+
+        # Estudante PODE buscar questões
+        resp_busca = self.client.get(
+            "/api/questoes", params={"termo": "banco"}, headers=headers
+        )
+        self.assertEqual(resp_busca.status_code, 200)
+        self.assertEqual(resp_busca.json()["total"], 1)
+
+        # Estudante PODE consultar questão por ID
+        resp_id = self.client.get(
+            f"/api/questoes/{QUESTAO_OBJETIVA['id']}", headers=headers
+        )
+        self.assertEqual(resp_id.status_code, 200)
+        self.assertEqual(resp_id.json()["id"], QUESTAO_OBJETIVA["id"])
+
+        # Estudante NÃO PODE acessar estatísticas (HTTP 403)
+        resp_est = self.client.get("/api/estatisticas", headers=headers)
+        self.assertEqual(resp_est.status_code, 403)
+
+        # Tentativa de escalação de privilégio via header/query do cliente é ignorada
+        resp_escalacao = self.client.get(
+            "/api/estatisticas",
+            params={"role": "professor", "perfil": "professor"},
+            headers={
+                **headers,
+                "X-Role": "professor",
+                "X-User-Roles": "professor",
+            },
+        )
+        self.assertEqual(resp_escalacao.status_code, 403)
+
+    def test_login_valido_professor_acessa_todos_endpoints_incluindo_estatisticas(self):
+        token = self._fazer_login("professor1", "senha-prof-456")
+        headers = {"Authorization": f"Bearer {token}"}
+
+        resp_me = self.client.get("/api/auth/me", headers=headers)
+        self.assertEqual(resp_me.status_code, 200)
+        self.assertEqual(
+            resp_me.json(), {"username": "professor1", "perfis": ["professor"]}
+        )
+
+        resp_busca = self.client.get(
+            "/api/questoes", params={"termo": "banco"}, headers=headers
+        )
+        self.assertEqual(resp_busca.status_code, 200)
+
+        resp_id = self.client.get(
+            f"/api/questoes/{QUESTAO_OBJETIVA['id']}", headers=headers
+        )
+        self.assertEqual(resp_id.status_code, 200)
+
+        resp_est = self.client.get("/api/estatisticas", headers=headers)
+        self.assertEqual(resp_est.status_code, 200)
+        self.assertEqual(resp_est.json()["total_questoes"], 1)
+
+    def test_login_falhas_credenciais_sem_grupo_indisponivel_e_rate_limit(self):
+        # Senha errada -> 401
+        r1 = self.client.post(
+            "/api/auth/login",
+            json={"username": "estudante1", "password": "senha-errada-nao-logar"},
+        )
+        self.assertEqual(r1.status_code, 401)
+
+        # Usuário inexistente -> 401 (mesma resposta sem enumeração)
+        r2 = self.client.post(
+            "/api/auth/login",
+            json={"username": "nao_existe", "password": "qualquer-senha"},
+        )
+        self.assertEqual(r2.status_code, 401)
+        self.assertEqual(r1.json()["detail"], r2.json()["detail"])
+
+        # Usuário autenticado sem grupo autorizado -> 403
+        r3 = self.client.post(
+            "/api/auth/login",
+            json={"username": "semgrupo", "password": "senha-sem-789"},
+        )
+        self.assertEqual(r3.status_code, 403)
+
+        # LDAP indisponível -> 503
+        self.ldap_fake.indisponivel = True
+        r4 = self.client.post(
+            "/api/auth/login",
+            json={"username": "professor1", "password": "senha-prof-456"},
+        )
+        self.assertEqual(r4.status_code, 503)
+        self.ldap_fake.indisponivel = False
+
+        # Rate limit após 3 falhas consecutivas do mesmo usuário -> 429
+        for _ in range(2):
+            resp_f = self.client.post(
+                "/api/auth/login",
+                json={"username": "estudante1", "password": "errada"},
+            )
+            self.assertEqual(resp_f.status_code, 401)
+        resp_bloqueado = self.client.post(
+            "/api/auth/login",
+            json={"username": "estudante1", "password": "senha-est-123"},
+        )
+        self.assertEqual(resp_bloqueado.status_code, 429)
+
+    def test_logs_nunca_expõem_senha_ou_segredo_jwt(self):
+        senha_secreta = "SenhaUltraSecretaNaoPodeAparecerEmLog!999"
+        with self.assertLogs("api.auth", level=logging.DEBUG) as logs:
+            self.client.post(
+                "/api/auth/login",
+                json={"username": "estudante1", "password": senha_secreta},
+            )
+            self.client.post(
+                "/api/auth/login",
+                json={"username": "estudante1", "password": senha_secreta},
+            )
+            self.client.post(
+                "/api/auth/login",
+                json={"username": "estudante1", "password": senha_secreta},
+            )
+            self.client.post(
+                "/api/auth/login",
+                json={"username": "estudante1", "password": senha_secreta},
+            )
+
+        texto_logs = "\n".join(logs.output)
+        self.assertNotIn(senha_secreta, texto_logs)
+        self.assertNotIn(SEGREDO_TESTE, texto_logs)
+
+    def test_openapi_documenta_bearer_auth_e_rotas_autenticacao(self):
+        spec = self.client.get("/openapi.json").json()
+        schemes = spec["components"]["securitySchemes"]
+        self.assertIn("BearerAuth", schemes)
+        self.assertEqual(schemes["BearerAuth"]["type"], "http")
+        self.assertEqual(schemes["BearerAuth"]["scheme"], "bearer")
+
+        self.assertIn("/api/auth/login", spec["paths"])
+        self.assertIn("/api/auth/me", spec["paths"])
+        self.assertNotIn("security", spec["paths"]["/health"]["get"])
+        self.assertNotIn("security", spec["paths"]["/api/auth/login"]["post"])
+
+        for rota in ("/api/auth/me", "/api/questoes", "/api/questoes/{questao_id}", "/api/estatisticas"):
+            op = spec["paths"][rota]["get"]
+            self.assertIn({"BearerAuth": []}, op.get("security", []))
+            self.assertIn("401", op["responses"])
+
+
+if __name__ == "__main__":
+    unittest.main()
