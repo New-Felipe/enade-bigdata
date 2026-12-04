@@ -1,6 +1,7 @@
 """Testes de regressao da extracao e segmentacao ENADE."""
 
 import unittest
+from pathlib import Path
 
 from extractor.extractor import (
     extrair_paginas,
@@ -35,6 +36,8 @@ class TestSegmentacaoEnade(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        if not Path(PDF).is_file():
+            raise unittest.SkipTest("Acervo ENADE 2021 indisponivel.")
         cls.paginas = extrair_paginas(PDF)
 
     def test_pagina_apenas_rascunho(self):

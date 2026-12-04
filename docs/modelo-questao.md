@@ -27,6 +27,7 @@ Todos os campos abaixo são aceitos; nenhum outro campo é permitido (`additiona
 | `tipo_questao` | Formato da questão. | String | Sim | `objetiva` ou `discursiva`. |
 | `texto_base` | Texto de apoio apresentado antes do enunciado. | String | Não | Quando presente, deve conter texto (não pode ser vazio nem só espaços). Omitir o campo quando a questão não tiver texto de apoio. |
 | `enunciado` | Enunciado principal da questão. | String | Sim | Texto não vazio e sem ser composto só de espaços. |
+| `imagens_enunciado` | Referências às imagens associadas ao enunciado. | Array de strings | Não | Quando presente, deve conter ao menos um caminho relativo não vazio (`minItems: 1`, itens únicos). Omitir o campo quando não houver imagens no enunciado. |
 | `alternativas` | Lista de alternativas da questão. | Array de objetos | Sim | Objetiva: duas ou mais. Discursiva: lista vazia `[]`. Ver seção 2.2. |
 | `gabarito` | Alternativa correta. | String ou `null` | Sim | Uma letra, ou `null` quando indisponível ou não aplicável. O campo é obrigatório no JSON, mas aceita `null`. Ver seção 8. |
 | `anulada` | Indica se a questão foi anulada oficialmente. | Boolean | Sim | `true` ou `false`. |
@@ -36,12 +37,13 @@ Todos os campos abaixo são aceitos; nenhum outro campo é permitido (`additiona
 
 ### 2.2. Objeto `alternativas[]`
 
-Cada elemento da lista possui exatamente os campos abaixo.
+Cada elemento da lista possui os campos abaixo, devendo informar ao menos `texto`, `imagem` ou ambos (`anyOf` no JSON Schema).
 
 | Campo | Finalidade | Tipo | Obrigatório | Valores permitidos e regras de preenchimento |
 |---|---|---|---|---|
 | `alternativas.letra` | Identifica a alternativa na prova. | String | Sim | `A`, `B`, `C`, `D` ou `E`. Não pode se repetir dentro da mesma questão. |
-| `alternativas.texto` | Conteúdo da alternativa. | String | Sim | Texto não vazio e sem ser composto só de espaços. |
+| `alternativas.texto` | Conteúdo textual da alternativa, quando existente. | String | Condicional | Texto não vazio e sem ser composto só de espaços. Omitir em alternativas exclusivamente gráficas. |
+| `alternativas.imagem` | Caminho relativo da imagem da alternativa, quando existente. | String | Condicional | Caminho relativo não vazio e sem ser composto só de espaços (ex.: `imagens/questao_33_A.png`). Omitir quando não aplicável. |
 
 ### 2.3. Objeto `origem`
 
@@ -135,8 +137,8 @@ O validador rejeita `FG` com curso diferente de `Formação Geral` e `CE` com cu
 
 - `tipo_questao`: `objetiva`.
 - `alternativas`: **duas ou mais** alternativas. Não se exige exatamente cinco.
-- Cada alternativa tem `letra` (`A` a `E`) e `texto` não vazio.
-- As letras **não podem se repetir**, mesmo que os textos sejam diferentes.
+- Cada alternativa tem `letra` (`A` a `E`) e ao menos `texto` não vazio, `imagem` não vazia ou ambos.
+- As letras **não podem se repetir**, mesmo que os textos ou imagens sejam diferentes.
 - `gabarito`: letra que corresponda a uma das alternativas existentes, ou `null` quando ainda indisponível.
 
 ## 7. Questões discursivas
@@ -150,7 +152,7 @@ O validador rejeita `FG` com curso diferente de `Formação Geral` e `CE` com cu
 
 Os campos textuais (`texto_base`, `enunciado`, `alternativas.texto`) podem armazenar fórmulas, diagramas e tabelas em formatos textuais como LaTeX, Mermaid ou Markdown, quando aplicável.
 
-Este modelo não define, por ora, estruturas específicas para imagens, tabelas, diagramas ou outras mídias. Elas poderão ser incluídas em etapas posteriores.
+Para conteúdos visuais preservados como arquivos de imagem (tirinhas, gráficos, infográficos, diagramas UML, tabelas e alternativas gráficas), o modelo suporta os campos opcionais `imagens_enunciado` (lista não vazia de caminhos relativos únicos) e `alternativas[].imagem` (caminho relativo da imagem da alternativa).
 
 ## 8. Gabarito e anulação
 

@@ -82,8 +82,7 @@ Essas funcionalidades fazem parte da arquitetura planejada e ainda não estão i
 │   ├── gerador_json.py
 │   ├── gerar_questoes.py
 │   ├── requirements.txt
-│   ├── segmenter.py
-│   └── test_segmenter.py
+│   └── segmenter.py
 ├── frontend/
 ├── producer/
 │   └── publicar_questao.py
@@ -95,7 +94,8 @@ Essas funcionalidades fazem parte da arquitetura planejada e ainda não estão i
 ├── tests/
 │   ├── test_api.py
 │   ├── test_consultas_elasticsearch.py
-│   └── test_consumer_kafka.py
+│   ├── test_consumer_kafka.py
+│   └── test_segmenter.py
 ├── .env.example
 ├── .gitignore
 ├── docker-compose.yml
@@ -761,29 +761,65 @@ O projeto possui um extrator em Python capaz de identificar e segmentar questõe
 
 ### Instalação
 
-Na raiz do repositório, instale as dependências:
+Na raiz do repositório, dentro do ambiente virtual (`.venv`), instale as dependências do projeto e do extrator:
 
 ```powershell
-python -m pip install -r extractor/requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt -r extractor/requirements.txt
 ```
 
-### Execução
 
-Após baixar a prova ENADE 2021 de Sistemas de Informação e colocá-la no caminho indicado no catálogo, execute:
+### Execução — ENADE 2021
+
+Após baixar os arquivos oficiais da prova e do gabarito do ENADE 2021 de Sistemas de Informação e organizá-los nos caminhos indicados no catálogo, execute os comandos na raiz do projeto.
+
+**1. Gerar as questões intermediárias**
 
 ```powershell
 python -m extractor.gerar_questoes
 ```
 
-Os JSONs serão gerados em:
+Os JSONs intermediários serão gerados em:
 
 `data/processed/enade/2021/sistemas_de_informacao/questoes/`
+
+**2. Gerar as questões canônicas e recuperar as imagens**
+
+```powershell
+python -m extractor.gerar_canonicos
+```
+
+Esse procedimento realiza a conversão para o modelo canônico, associa as informações do gabarito e recupera os conteúdos visuais previstos no processamento.
+
+Os JSONs canônicos serão gerados em:
+
+`data/processed/enade/2021/sistemas_de_informacao/questoes_canonicas/`
+
+As imagens recuperadas serão armazenadas em:
+
+`data/processed/enade/2021/sistemas_de_informacao/questoes_canonicas/imagens/`
+
+O relatório de processamento será salvo em:
+
+`data/processed/enade/2021/sistemas_de_informacao/relatorio_processamento.json`
+
+**3. Resultados esperados**
+
+Após o processamento completo:
+
+- 40 questões analisadas.
+- 40 JSONs canônicos gerados.
+- Nenhuma pendência de geração.
+
+Os arquivos produzidos em `data/processed/` são ignorados pelo Git. Para reproduzi-los, é necessário disponibilizar localmente os PDFs originais e executar novamente os geradores.
+
 
 ### Testes automatizados
 
 ```powershell
-python -m unittest extractor.test_segmenter -v
+.\.venv\Scripts\python.exe -m unittest tests.test_segmenter -v
 ```
+
+Os testes de `tests/test_segmenter.py` dependem do PDF oficial do ENADE 2021 em `data/raw/enade/2021/sistemas_de_informacao/` e são ignorados automaticamente (`skipped`) quando o arquivo não está presente no ambiente.
 
 ### Exemplos de questões extraídas
 
@@ -805,19 +841,198 @@ de conteúdo das questões.
 A comparação visual com a prova original foi realizada
 para as questões objetiva 01 e discursiva 01.
 
-### Resultados e limitações
 
-Na prova ENADE 2021 de Sistemas de Informação, foram identificadas e exportadas 40 questões: 35 objetivas e 5 discursivas.
+### Resultados e validação — ENADE 2021
 
-As alternativas A–E foram identificadas em 34 questões objetivas.
+O pipeline processa a prova do ENADE 2021 de Sistemas de Informação, composta por 40 questões: 35 objetivas e cinco discursivas.
 
-A questão objetiva 33 possui alternativas em formato de tabelas e foi sinalizada para revisão.
+Após as melhorias implementadas, o processamento contempla:
 
-A extração é predominantemente textual. Imagens, diagramas e mapas não são reconstruídos nos JSONs, e a formatação de consultas SQL pode ser simplificada.
+- Extração e segmentação das 40 questões.
+- Conversão dos documentos para o modelo canônico.
+- Associação das respostas ao gabarito oficial.
+- Recuperação de conteúdos visuais relevantes.
+- Correções textuais específicas para preservar o conteúdo original.
+- Validação dos documentos gerados com JSON Schema.
 
-Os JSONs gerados são intermediários e ainda precisam ser integrados ao Schema definitivo da Issue #1.
+#### Recuperação de conteúdos visuais
 
-Os arquivos produzidos em `data/processed/` são ignorados pelo Git e podem ser reproduzidos executando o extrator.
+Foram implementados tratamentos específicos para questões que possuem elementos gráficos:
+
+- **Objetiva 09:** recuperação do diagrama UML.
+- **Objetiva 10:** recuperação do gráfico.
+- **Objetiva 21:** recuperação do esquema relacional.
+- **Objetiva 32:** recuperação do diagrama de sequência.
+- **Objetiva 33:** recuperação das alternativas apresentadas como imagens.
+
+As imagens definitivas são armazenadas nos diretórios de saída do processamento e referenciadas pelos documentos canônicos correspondentes.
+
+#### Correções textuais
+
+O extrator também contempla correções controladas em questões com problemas de extração textual, incluindo as objetivas 01, 04, 09 e 32 e a discursiva 01.
+
+#### Resultado final
+
+Na execução validada do pipeline de 2021, foram obtidos:
+
+- **40 questões analisadas.**
+- **40 documentos canônicos gerados.**
+- **Nenhuma pendência de geração.**
+
+As correções e recuperações foram acompanhadas por conferência documental com os PDFs originais, conforme as evidências da Issue #47.
+
+Os documentos PDF originais e os arquivos gerados em `data/processed/` permanecem fora do controle de versão, conforme as regras do `.gitignore`.
+
+
+## Processamento do ENADE 2017 — Issue #47
+
+O projeto possui um pipeline para processamento da prova do ENADE 2017 de Sistemas de Informação, utilizando extração textual com PyMuPDF, reconhecimento óptico de caracteres (OCR) com Tesseract e recuperação de conteúdos visuais.
+
+O processamento contempla questões objetivas e discursivas, preservando seus enunciados, alternativas, imagens e informações de origem.
+
+### Pré-requisitos
+
+- Python com as dependências do extrator instaladas.
+- Tesseract OCR instalado, com suporte ao idioma português.
+- Arquivos oficiais da prova e do gabarito do ENADE 2017.
+
+Os PDFs devem estar organizados em:
+
+```text
+data/raw/enade/2017/sistemas_de_informacao/
+├── enade_2017_sistemas_de_informacao_prova.pdf
+└── enade_2017_sistemas_de_informacao_gabarito.pdf
+```
+
+O extrator utiliza, por padrão, o executável do Tesseract no caminho `C:\Program Files\Tesseract-OCR\tesseract.exe`. Em outros ambientes, esse caminho deve ser ajustado.
+
+### 1. Extração das questões intermediárias
+
+Na raiz do projeto, execute:
+
+```powershell
+python -m extractor.gerar_questoes_2017
+```
+
+Esse procedimento realiza o mapeamento da prova, a segmentação das questões e a recuperação dos conteúdos que necessitam de OCR ou tratamento específico.
+
+Os arquivos JSON intermediários são gerados em:
+
+`data/processed/enade/2017/sistemas_de_informacao/questoes/`
+
+O processamento contempla 35 questões objetivas e cinco discursivas, totalizando 40 questões.
+
+### 2. Simulação da conversão canônica
+
+Antes de gerar os documentos definitivos, execute:
+
+```powershell
+python -m extractor.gerar_canonicos_2017
+```
+
+Por padrão, esse comando funciona em modo de simulação, realizando:
+
+- Associação das questões ao gabarito oficial.
+- Classificação em Formação Geral (FG) e Componente Específico (CE).
+- Conversão para o modelo canônico do projeto.
+- Validação dos documentos com JSON Schema.
+- Verificação das imagens referenciadas.
+
+A simulação não grava novos arquivos JSON canônicos.
+
+### 3. Geração dos documentos canônicos
+
+Após validar a simulação, execute:
+
+```powershell
+python -c "from extractor.gerar_canonicos_2017 import main; main(gravar=True)"
+```
+
+Os documentos canônicos são gerados em:
+
+`data/processed/enade/2017/sistemas_de_informacao/questoes_canonicas/`
+
+O relatório de processamento é armazenado em:
+
+`data/processed/enade/2017/sistemas_de_informacao/relatorio_processamento.json`
+
+As imagens associadas aos documentos canônicos são armazenadas na subpasta `questoes_canonicas/imagens/`.
+
+### 4. Tratamento de questões especiais
+
+Algumas questões exigem recuperação específica para preservar informações que não podem ser obtidas corretamente apenas pela extração textual.
+
+Entre os tratamentos implementados estão:
+
+- Recuperação de uma tirinha na questão objetiva 04.
+- Preservação do infográfico da questão objetiva 05.
+- Extração das cinco alternativas visuais da questão objetiva 20.
+- Recuperação do diagrama UML e da continuação textual da questão objetiva 21, distribuída entre duas páginas.
+- Preservação da imagem do cafezal na questão discursiva 04.
+- Recuperação da tabela de competições da questão discursiva 05.
+
+O projeto utiliza módulos de recuperação especializados e testes automatizados para verificar esses casos.
+
+### 5. Associação do gabarito
+
+O gabarito oficial do ENADE 2017 contempla as 35 questões objetivas.
+
+A questão objetiva 14 está oficialmente anulada e é representada com os campos:
+
+- `gabarito: null`
+- `anulada: true`
+
+As cinco questões discursivas não possuem respostas de múltipla escolha no PDF de gabarito utilizado. Por esse motivo, são representadas com:
+
+- `alternativas: []`
+- `gabarito: null`
+- `anulada: false`
+
+Essa representação é compatível com o schema canônico do projeto.
+
+### 6. Testes automatizados
+
+Para executar a suíte completa de testes, utilize:
+
+```powershell
+python -m unittest discover -s tests -q
+```
+
+Os testes verificam a segmentação, a recuperação de conteúdos, o tratamento de imagens, a conversão dos documentos e outras funcionalidades do projeto.
+
+### Resultados obtidos
+
+Na execução e validação do processamento do ENADE 2017 de Sistemas de Informação, foram confirmados:
+
+| Indicador | Resultado |
+|---|---|
+| Questões identificadas e extraídas | 40 |
+| Questões objetivas | 35 |
+| Questões discursivas | 5 |
+| JSONs intermediários gerados | 40 |
+| JSONs canônicos gerados e validados | 40 |
+| Identificadores canônicos únicos | 40 |
+| Imagens previstas e referenciadas no pipeline | 18 |
+| Pendências na validação final (execução com PDFs locais) | 0 |
+| Suíte automatizada (`tests/`, execução offline sem PDFs/Tesseract) | 205 aprovados, 6 ignorados condicionalmente (`skipped`), 0 falhas/erros |
+| Validador do modelo (`scripts/validar_modelo.py`) | 53 testes + 2 exemplos aprovados |
+
+Os documentos canônicos são validados conforme o schema do projeto (`docs/schemas/questao.schema.json`), incluindo a verificação das questões, dos identificadores, das imagens e do relatório de processamento.
+
+### Limitações conhecidas
+
+- Os PDFs oficiais do ENADE 2017 e 2021 não são versionados no repositório; atualmente `data/catalogo.json` cataloga apenas os arquivos de 2021, devendo os arquivos oficiais de 2017 ser posicionados manualmente em `data/raw/enade/2017/sistemas_de_informacao/`.
+- O pipeline OCR de 2017 utiliza por padrão o executável Windows `C:\Program Files\Tesseract-OCR\tesseract.exe` e contém verificações de pós-processamento sensíveis a variações de reconhecimento entre versões do Tesseract.
+- Índices `enade-questoes` já criados no Elasticsearch com o mapping anterior da `main` (`dynamic: "strict"`, sem `imagens_enunciado` e `alternativas.imagem`) exigem atualização do mapping ou recriação do índice antes de indexar documentos com imagens.
+- A planilha de evidência documental em `docs/evidencias/validacao_documental_issue47.csv` ainda possui itens pendentes de preenchimento de colunas e de conferência independente contra os PDFs oficiais do Inep.
+
+### Armazenamento e versionamento
+
+Os arquivos produzidos em `data/processed/` são ignorados pelo Git, assim como os PDFs brutos armazenados em `data/raw/`.
+
+Para reproduzir o processamento em outro ambiente, é necessário disponibilizar os documentos oficiais nos caminhos esperados, instalar as dependências e executar as etapas de extração e conversão.
+
+Os JSONs intermediários não devem ser validados diretamente contra o schema canônico, pois representam uma estrutura anterior à conversão.
 
 ## Próximos passos
 
