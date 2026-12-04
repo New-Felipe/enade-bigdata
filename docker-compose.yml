@@ -40,7 +40,37 @@ services:
     volumes:
       - redis-data:/data
 
+  openldap:
+    build:
+      context: ./security/ldap
+      dockerfile: Dockerfile
+    image: enade-openldap:bookworm-2.5
+    container_name: enade-openldap
+    ports:
+      - "127.0.0.1:389:389"
+      - "127.0.0.1:636:636"
+    environment:
+      LDAP_DOMAIN: ${LDAP_DOMAIN:-enade.local}
+      LDAP_BASE_DN: ${LDAP_BASE_DN:-dc=enade,dc=local}
+      LDAP_ORG: ${LDAP_ORG:-ENADE Big Data}
+      LDAP_ADMIN_PASSWORD: ${LDAP_ADMIN_PASSWORD:?Defina LDAP_ADMIN_PASSWORD no .env}
+      LDAP_BIND_USER: ${LDAP_BIND_USER:-svc-api}
+      LDAP_BIND_PASSWORD: ${LDAP_BIND_PASSWORD:?Defina LDAP_BIND_PASSWORD no .env}
+      LDAP_REQUIRE_TLS: ${LDAP_REQUIRE_TLS:-true}
+      LDAP_TEST_ESTUDANTE_UID: ${LDAP_TEST_ESTUDANTE_UID:-estudante1}
+      LDAP_TEST_ESTUDANTE_PASSWORD: ${LDAP_TEST_ESTUDANTE_PASSWORD:-}
+      LDAP_TEST_PROFESSOR_UID: ${LDAP_TEST_PROFESSOR_UID:-professor1}
+      LDAP_TEST_PROFESSOR_PASSWORD: ${LDAP_TEST_PROFESSOR_PASSWORD:-}
+    volumes:
+      - openldap-data:/var/lib/ldap
+      - openldap-config:/etc/ldap/slapd.d
+      - openldap-certs:/etc/ldap/certs
+      - ./security/ldap/secrets:/etc/ldap/public
+
 volumes:
   kafka-data:
   elasticsearch-data:
   redis-data:
+  openldap-data:
+  openldap-config:
+  openldap-certs:

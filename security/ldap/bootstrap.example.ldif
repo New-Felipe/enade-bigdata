@@ -1,0 +1,57 @@
+# Exemplo ilustrativo de estrutura LDIF para usuarios e grupos do ENADE Big Data.
+# NAO coloque senhas reais neste arquivo. O bootstrap real utiliza variaveis de ambiente
+# via security/ldap/entrypoint.sh.
+
+dn: dc=enade,dc=local
+objectClass: top
+objectClass: dcObject
+objectClass: organization
+o: ENADE Big Data
+dc: enade
+
+dn: ou=services,dc=enade,dc=local
+objectClass: top
+objectClass: organizationalUnit
+ou: services
+
+dn: ou=users,dc=enade,dc=local
+objectClass: top
+objectClass: organizationalUnit
+ou: users
+
+dn: ou=groups,dc=enade,dc=local
+objectClass: top
+objectClass: organizationalUnit
+ou: groups
+
+dn: uid=estudante1,ou=users,dc=enade,dc=local
+objectClass: top
+objectClass: inetOrgPerson
+uid: estudante1
+cn: Estudante Teste ENADE
+sn: Estudante
+mail: estudante1@enade.local
+userPassword: <DEFINIR_VIA_VARIAVEL_DE_AMBIENTE>
+
+dn: uid=professor1,ou=users,dc=enade,dc=local
+objectClass: top
+objectClass: inetOrgPerson
+uid: professor1
+cn: Professor Teste ENADE
+sn: Professor
+mail: professor1@enade.local
+userPassword: <DEFINIR_VIA_VARIAVEL_DE_AMBIENTE>
+
+dn: cn=estudantes,ou=groups,dc=enade,dc=local
+objectClass: top
+objectClass: groupOfNames
+cn: estudantes
+description: Perfil Estudante - consultas e busca de questoes ENADE
+member: uid=estudante1,ou=users,dc=enade,dc=local
+
+dn: cn=professores,ou=groups,dc=enade,dc=local
+objectClass: top
+objectClass: groupOfNames
+cn: professores
+description: Perfil Professor - consultas e estatisticas da plataforma ENADE
+member: uid=professor1,ou=users,dc=enade,dc=local
