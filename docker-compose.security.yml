@@ -164,6 +164,80 @@ services:
       - ./security/elasticsearch/bootstrap_security.sh:/usr/local/bin/bootstrap_security.sh:ro
       - ./docs/elasticsearch/indice-questoes.json:/usr/local/share/enade/indice-questoes.json:ro
 
+  python-producer-krb5:
+    build:
+      context: .
+      dockerfile: security/python-client/Dockerfile
+    image: enade-python-krb5:3.12
+    profiles: ["clients"]
+    depends_on:
+      kafka-krb5:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka-krb5:9094
+      KAFKA_SECURITY_PROTOCOL: SASL_SSL
+      KAFKA_SASL_MECHANISM: GSSAPI
+      KAFKA_SASL_KERBEROS_SERVICE_NAME: kafka
+      KAFKA_SSL_CAFILE: /etc/kafka/tls/ca.crt
+      KRB5CCNAME: /tmp/krb5cc_producer
+    volumes:
+      - .:/app:ro
+      - ./security/kerberos/krb5.conf:/etc/krb5.conf:ro
+      - ./security/kerberos/secrets/ca.crt:/etc/kafka/tls/ca.crt:ro
+      - kdc-keytab-producer:/var/krb5/keytab:ro
+
+  python-consumer-krb5:
+    build:
+      context: .
+      dockerfile: security/python-client/Dockerfile
+    image: enade-python-krb5:3.12
+    profiles: ["clients"]
+    depends_on:
+      kafka-krb5:
+        condition: service_healthy
+      elasticsearch-sec:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka-krb5:9094
+      KAFKA_SECURITY_PROTOCOL: SASL_SSL
+      KAFKA_SASL_MECHANISM: GSSAPI
+      KAFKA_SASL_KERBEROS_SERVICE_NAME: kafka
+      KAFKA_SSL_CAFILE: /etc/kafka/tls/ca.crt
+      ELASTICSEARCH_URL: https://elasticsearch-sec:9200
+      ELASTICSEARCH_CA_CERTS: /etc/es/tls/ca.crt
+      ELASTICSEARCH_VERIFY_CERTS: "true"
+      ELASTICSEARCH_USERNAME: ${ELASTIC_CONSUMER_USER:-svc_consumer}
+      ELASTICSEARCH_PASSWORD: ${ELASTIC_CONSUMER_PASSWORD:?Defina ELASTIC_CONSUMER_PASSWORD no .env}
+      KRB5CCNAME: /tmp/krb5cc_consumer
+    volumes:
+      - .:/app:ro
+      - ./security/kerberos/krb5.conf:/etc/krb5.conf:ro
+      - ./security/kerberos/secrets/ca.crt:/etc/kafka/tls/ca.crt:ro
+      - ./security/elasticsearch/secrets/ca.crt:/etc/es/tls/ca.crt:ro
+      - kdc-keytab-consumer:/var/krb5/keytab:ro
+
+  python-unauth-krb5:
+    build:
+      context: .
+      dockerfile: security/python-client/Dockerfile
+    image: enade-python-krb5:3.12
+    profiles: ["clients"]
+    depends_on:
+      kafka-krb5:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka-krb5:9094
+      KAFKA_SECURITY_PROTOCOL: SASL_SSL
+      KAFKA_SASL_MECHANISM: GSSAPI
+      KAFKA_SASL_KERBEROS_SERVICE_NAME: kafka
+      KAFKA_SSL_CAFILE: /etc/kafka/tls/ca.crt
+      KRB5CCNAME: /tmp/krb5cc_api
+    volumes:
+      - .:/app:ro
+      - ./security/kerberos/krb5.conf:/etc/krb5.conf:ro
+      - ./security/kerberos/secrets/ca.crt:/etc/kafka/tls/ca.crt:ro
+      - kdc-keytab-api:/var/krb5/keytab:ro
+
 volumes:
   kafka-krb5-data:
   kafka-krb5-tls:

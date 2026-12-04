@@ -106,27 +106,28 @@ class TestSegurancaServicosUnitario(unittest.TestCase):
             self.assertEqual(_carregar_opcoes_kafka_seguranca(), {})
 
         env_gssapi = {
-            "KAFKA_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+            "KAFKA_SECURITY_PROTOCOL": "SASL_SSL",
             "KAFKA_SASL_MECHANISM": "GSSAPI",
             "KAFKA_SASL_KERBEROS_SERVICE_NAME": "kafka",
-            "KAFKA_SASL_KERBEROS_DOMAIN_NAME": "kafka-krb5",
+            "KAFKA_SSL_CAFILE": "/etc/kafka/tls/ca.crt",
         }
         esperado = {
-            "security_protocol": "SASL_PLAINTEXT",
+            "security_protocol": "SASL_SSL",
             "sasl_mechanism": "GSSAPI",
             "sasl_kerberos_service_name": "kafka",
-            "sasl_kerberos_domain_name": "kafka-krb5",
+            "ssl_cafile": "/etc/kafka/tls/ca.crt",
         }
         with patch.dict(os.environ, env_gssapi, clear=True):
             self.assertEqual(carregar_opcoes_kafka_seguranca(), esperado)
             self.assertEqual(_carregar_opcoes_kafka_seguranca(), esperado)
 
-    def test_opcoes_elasticsearch_consumidor_com_tls_e_api_key(self):
+    def test_opcoes_elasticsearch_consumidor_com_tls_verify_certs_e_validacao(self):
         with patch.dict(
             os.environ,
             {
                 "ELASTICSEARCH_URL": "https://127.0.0.1:9201",
                 "ELASTICSEARCH_CA_CERTS": "security/elasticsearch/secrets/ca.crt",
+                "ELASTICSEARCH_VERIFY_CERTS": "true",
                 "ELASTICSEARCH_API_KEY": "chave-teste",
             },
             clear=True,
@@ -136,6 +137,28 @@ class TestSegurancaServicosUnitario(unittest.TestCase):
             self.assertEqual(kwargs["ca_certs"], "security/elasticsearch/secrets/ca.crt")
             self.assertTrue(kwargs["verify_certs"])
             self.assertEqual(kwargs["api_key"], "chave-teste")
+
+        with patch.dict(
+            os.environ,
+            {
+                "ELASTICSEARCH_URL": "https://127.0.0.1:9201",
+                "ELASTICSEARCH_VERIFY_CERTS": "talvez",
+            },
+            clear=True,
+        ):
+            with self.assertRaises(ValueError):
+                _carregar_opcoes_elasticsearch()
+
+        with patch.dict(
+            os.environ,
+            {
+                "ELASTICSEARCH_URL": "https://127.0.0.1:9201",
+                "ELASTICSEARCH_USERNAME": "svc_consumer",
+            },
+            clear=True,
+        ):
+            with self.assertRaises(ValueError):
+                _carregar_opcoes_elasticsearch()
 
 
 @unittest.skipUnless(
