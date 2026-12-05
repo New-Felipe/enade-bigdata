@@ -1,13 +1,26 @@
 import { useState, type FormEvent } from 'react'
-import { buscarQuestoes } from './services/questoes'
-import type { RespostaBuscaQuestoes } from './types/questao'
+import { buscarQuestoes, obterQuestaoPorId } from './services/questoes'
+import type { Questao, RespostaBuscaQuestoes } from './types/questao'
 import './App.css'
 
 function App() {
   const [termo, setTermo] = useState('')
+  const [ano, setAno] = useState('')
+  const [curso, setCurso] = useState('')
+  const [tipoQuestao, setTipoQuestao] = useState<
+    '' | 'objetiva' | 'discursiva'
+  >('')
+  const [limite, setLimite] = useState(10)
+  const [questoesSelecionadas, setQuestoesSelecionadas] = useState<Questao[]>([])
   const [resultado, setResultado] = useState<RespostaBuscaQuestoes | null>(null)
   const [carregando, setCarregando] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
+  const [questaoDetalhada, setQuestaoDetalhada] = useState<Questao | null>(null)
+  const [carregandoDetalhes, setCarregandoDetalhes] = useState<string | null>(null)
+  const [erroDetalhes, setErroDetalhes] = useState<{
+  id: string
+  mensagem: string
+  } | null>(null)
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -19,7 +32,12 @@ function App() {
     setResultado(null)
 
     try {
-      const dados = await buscarQuestoes(termo)
+      const dados = await buscarQuestoes(termo, {
+        ano: ano ? Number(ano) : undefined,
+        curso: curso.trim() || undefined,
+        tipo_questao: tipoQuestao || undefined,
+        limite,
+      })
       setResultado(dados)
     } catch (error) {
       setErro(
@@ -30,6 +48,71 @@ function App() {
     } finally {
       setCarregando(false)
     }
+  }
+
+  async function handleVerDetalhes(id: string) {
+    setCarregandoDetalhes(id)
+    setErroDetalhes(null)
+    setQuestaoDetalhada(null)
+
+    try {
+      const questao = await obterQuestaoPorId(id)
+      setQuestaoDetalhada(questao)
+    } catch (error) {
+      setErroDetalhes({
+        id,
+        mensagem:
+          error instanceof Error
+            ? error.message
+            : 'Erro inesperado ao carregar a questão.',
+      })
+    } finally {
+      setCarregandoDetalhes(null)
+    }
+  }
+
+  function adicionarQuestao(questao: Questao) {
+    setQuestoesSelecionadas((atuais) => {
+      const jaAdicionada = atuais.some(
+        (item) => item.id === questao.id,
+      )
+
+      if (jaAdicionada) {
+        return atuais
+      }
+
+      return [...atuais, questao]
+    })
+  }
+
+  function removerQuestao(id: string) {
+    setQuestoesSelecionadas((atuais) =>
+      atuais.filter((questao) => questao.id !== id),
+    )
+  }
+
+  function exportarQuestoesJSON() {
+    if (questoesSelecionadas.length === 0) {
+      return
+    }
+
+    const conteudo = JSON.stringify(questoesSelecionadas, null, 2)
+
+    const arquivo = new Blob([conteudo], {
+      type: 'application/json;charset=utf-8',
+    })
+
+    const url = URL.createObjectURL(arquivo)
+    const link = document.createElement('a')
+
+    link.href = url
+    link.download = 'enade-questoes-selecionadas.json'
+
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+
+    URL.revokeObjectURL(url)
   }
 
   return (
@@ -58,6 +141,66 @@ function App() {
             required
           />
 
+          <fieldset className="filtros-busca">
+            <legend>Filtros de pesquisa</legend>
+
+            <div className="filtros-grid">
+              <div className="filtro-campo">
+                <label htmlFor="filtro-ano">Ano</label>
+                <input
+                  id="filtro-ano"
+                  type="number"
+                  min="2004"
+                  max="2100"
+                  placeholder="Ex.: 2023"
+                  value={ano}
+                  onChange={(event) => setAno(event.target.value)}
+                />
+              </div>
+
+              <div className="filtro-campo">
+                <label htmlFor="filtro-curso">Curso</label>
+                <input
+                  id="filtro-curso"
+                  type="text"
+                  placeholder="Ex.: Sistemas de Informação"
+                  value={curso}
+                  onChange={(event) => setCurso(event.target.value)}
+                />
+              </div>
+
+              <div className="filtro-campo">
+                <label htmlFor="filtro-tipo">Tipo de questão</label>
+                <select
+                  id="filtro-tipo"
+                  value={tipoQuestao}
+                  onChange={(event) =>
+                    setTipoQuestao(
+                      event.target.value as '' | 'objetiva' | 'discursiva',
+                    )
+                  }
+                >
+                  <option value="">Todos os tipos</option>
+                  <option value="objetiva">Objetiva</option>
+                  <option value="discursiva">Discursiva</option>
+                </select>
+              </div>
+
+              <div className="filtro-campo">
+                <label htmlFor="filtro-limite">Quantidade de resultados</label>
+                <select
+                  id="filtro-limite"
+                  value={limite}
+                  onChange={(event) => setLimite(Number(event.target.value))}
+                >
+                  <option value={10}>10 questões</option>
+                  <option value={20}>20 questões</option>
+                  <option value={30}>30 questões</option>
+                  <option value={50}>50 questões</option>
+                </select>
+              </div>
+            </div>
+          </fieldset>
           <button type="submit" disabled={carregando}>
             {carregando ? 'Pesquisando...' : 'Pesquisar'}
           </button>
@@ -122,12 +265,115 @@ function App() {
                           </ol>
                         </div>
                       )}
+
+                      <button
+                        type="button"
+                        className="botao-lista"
+                        disabled={questoesSelecionadas.some(
+                          (item) => item.id === questao.id,
+                        )}
+                        onClick={() => adicionarQuestao(questao)}
+                      >
+                        {questoesSelecionadas.some(
+                          (item) => item.id === questao.id,
+                        )
+                          ? 'Adicionada à lista'
+                          : 'Adicionar à lista'}
+                      </button>
+
+                      <button
+                        type="button"
+                        className="botao-detalhes"
+                        disabled={carregandoDetalhes === questao.id}
+                        onClick={() => void handleVerDetalhes(questao.id)}
+                      >
+                        {carregandoDetalhes === questao.id
+                          ? 'Carregando detalhes...'
+                          : 'Ver detalhes'}
+                      </button>
+
+                      {questaoDetalhada?.id === questao.id && (
+                        <div className="detalhes-questao">
+                          <h4>Informações da questão</h4>
+                          <p><strong>Área:</strong> {questaoDetalhada.area}</p>
+                          <p><strong>Curso:</strong> {questaoDetalhada.curso}</p>
+                          <p><strong>Ano:</strong> {questaoDetalhada.ano}</p>
+                          <p><strong>Tipo de conteúdo:</strong> {questaoDetalhada.tipo_conteudo}</p>
+                          <p><strong>Identificador:</strong> {questaoDetalhada.id}</p>
+
+                          {questaoDetalhada.objetos_conhecimento?.length ? (
+                            <p>
+                              <strong>Objetos de conhecimento:</strong>{' '}
+                              {questaoDetalhada.objetos_conhecimento.join(', ')}
+                            </p>
+                          ) : null}
+
+                          {questaoDetalhada.origem && (
+                            <p>
+                              <strong>Origem:</strong>{' '}
+                              {questaoDetalhada.origem.arquivo},
+                              página {questaoDetalhada.origem.pagina}
+                            </p>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => setQuestaoDetalhada(null)}
+                          >
+                            Fechar detalhes
+                          </button>
+                        </div>
+                      )}
+
+                      {erroDetalhes?.id === questao.id && (
+                        <p role="alert">{erroDetalhes.mensagem}</p>
+                      )}
                 </article>
               ))}
             </div>
           )}
         </section>
       )}
+    {questoesSelecionadas.length > 0 && (
+      <section
+        className="lista-questoes"
+        aria-labelledby="titulo-lista"
+      >
+        <h2 id="titulo-lista">
+          Minha lista de questões ({questoesSelecionadas.length})
+        </h2>
+
+        <p>Questões selecionadas para organizar seus estudos.</p>
+
+        <button
+          type="button"
+          className="botao-exportar"
+          onClick={exportarQuestoesJSON}
+        >
+          Exportar JSON
+        </button>
+
+        <ul>
+          {questoesSelecionadas.map((questao) => (
+            <li key={questao.id}>
+              <div>
+                <strong>
+                  Questão {questao.numero_questao} — {questao.ano}
+                </strong>
+                <p>{questao.curso}</p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => removerQuestao(questao.id)}
+              >
+                Remover
+              </button>
+            </li>
+          ))}
+        </ul>
+      </section>
+    )}
     </main>
   )
 }

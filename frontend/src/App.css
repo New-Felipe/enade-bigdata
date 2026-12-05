@@ -196,3 +196,182 @@ article p:last-child {
 .alternativas li strong {
   color: #174b86;
 }
+
+
+/* Filtros de pesquisa */
+
+.filtros-busca {
+  margin: 12px 0;
+  padding: 20px;
+  border: 1px solid #dfe7f0;
+  border-radius: 12px;
+  background-color: #f8fafc;
+  min-width: 0;
+}
+
+.filtros-busca legend {
+  padding: 0 8px;
+  color: #17365d;
+  font-weight: 700;
+}
+
+.filtros-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.filtro-campo {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.filtro-campo label {
+  color: #263c57;
+  font-weight: 600;
+}
+
+.filtro-campo input,
+.filtro-campo select {
+  width: 100%;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid #c7d4e3;
+  border-radius: 8px;
+  color: #172b4d;
+  background-color: #ffffff;
+}
+
+.filtro-campo input:focus,
+.filtro-campo select:focus {
+  border-color: #2563eb;
+}
+
+@media (max-width: 600px) {
+  .filtros-busca {
+    padding: 16px;
+  }
+
+  .filtros-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+}
+
+
+/* Lista de questões selecionadas */
+
+.lista-questoes ul {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lista-questoes li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px;
+  border: 1px solid #dfe7f0;
+  border-radius: 10px;
+  background-color: #f8fafc;
+}
+
+.lista-questoes li strong {
+  color: #17365d;
+}
+
+.lista-questoes li p {
+  margin: 6px 0 0;
+}
+
+.lista-questoes li button {
+  padding: 10px 16px;
+  border: 1px solid #b91c1c;
+  border-radius: 8px;
+  background-color: #ffffff;
+  color: #b91c1c;
+  font-weight: 600;
+}
+
+.lista-questoes li button:hover {
+  background-color: #fef2f2;
+}
+
+@media (max-width: 600px) {
+  .lista-questoes li {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .lista-questoes li button {
+    width: 100%;
+  }
+}
+
+
+/* Botões de ação das questões */
+
+.botao-lista,
+.botao-detalhes,
+.botao-exportar {
+  padding: 11px 18px;
+  border-radius: 8px;
+  font-weight: 600;
+  transition: background-color 0.2s ease;
+}
+
+.botao-lista {
+  margin: 16px 10px 0 0;
+  border: 1px solid #174b86;
+  background-color: #174b86;
+  color: #ffffff;
+}
+
+.botao-lista:hover:not(:disabled) {
+  background-color: #103965;
+}
+
+.botao-lista:disabled {
+  border-color: #a8c5b4;
+  background-color: #e4f3e9;
+  color: #256346;
+  cursor: default;
+}
+
+.botao-detalhes {
+  margin-top: 16px;
+  border: 1px solid #174b86;
+  background-color: #ffffff;
+  color: #174b86;
+}
+
+.botao-detalhes:hover:not(:disabled) {
+  background-color: #eef4fb;
+}
+
+.botao-exportar {
+  margin-bottom: 24px;
+  border: none;
+  background-color: #176b55;
+  color: #ffffff;
+}
+
+.botao-exportar:hover {
+  background-color: #10533f;
+}
+
+@media (max-width: 600px) {
+  .botao-lista,
+  .botao-detalhes,
+  .botao-exportar {
+    width: 100%;
+    margin-right: 0;
+  }
+}
