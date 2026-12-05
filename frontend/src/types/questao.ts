@@ -1,7 +1,9 @@
 export interface Alternativa {
-  letra: string
-  texto: string
+  letra: 'A' | 'B' | 'C' | 'D' | 'E'
+  texto?: string | null
+  imagem?: string | null
 }
+
 
 export interface Questao {
   id: string
@@ -22,6 +24,7 @@ export interface Questao {
     arquivo: string
     pagina: number
   } | null
+  imagens_enunciado?: string[] | null
 }
 
 export interface ResultadoQuestao {

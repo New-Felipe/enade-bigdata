@@ -1,5 +1,9 @@
 import { useState, type FormEvent } from 'react'
-import { buscarQuestoes, obterQuestaoPorId } from './services/questoes'
+import {
+  buscarQuestoes,
+  obterQuestaoPorId,
+  obterUrlImagemQuestao,
+} from './services/questoes'
 import type { Questao, RespostaBuscaQuestoes } from './types/questao'
 import './App.css'
 
@@ -249,6 +253,16 @@ function App() {
 
                     <p>{questao.enunciado}</p>
 
+                    {questao.imagens_enunciado?.map((caminhoImagem) => (
+                      <img
+                        key={caminhoImagem}
+                        src={obterUrlImagemQuestao(questao.id, caminhoImagem)}
+                        alt={`Imagem do enunciado da questão ${questao.numero_questao}`}
+                        className="imagem-questao"
+                        loading="lazy"
+                      />
+                    ))}
+
                     {questao.tipo_questao === 'objetiva' &&
                       questao.alternativas &&
                       questao.alternativas.length > 0 && (
@@ -256,11 +270,20 @@ function App() {
                           <h4>Alternativas</h4>
 
                           <ol>
-                            {questao.alternativas.map((alternativa) => (
-                              <li key={alternativa.letra}>
-                                <strong>{alternativa.letra})</strong>{' '}
-                                {alternativa.texto}
-                              </li>
+                              {questao.alternativas.map((alternativa) => (
+                                <li key={alternativa.letra}>
+                                  <strong>{alternativa.letra})</strong>{' '}
+                                  {alternativa.texto}
+
+                                  {alternativa.imagem && (
+                                    <img
+                                      src={obterUrlImagemQuestao(questao.id, alternativa.imagem)}
+                                      alt={`Imagem da alternativa ${alternativa.letra} da questão ${questao.numero_questao}`}
+                                      className="imagem-questao"
+                                      loading="lazy"
+                                    />
+                                  )}
+                                </li>
                             ))}
                           </ol>
                         </div>

@@ -2,9 +2,11 @@
 
 import logging
 from typing import Annotated, Any, Literal
+from fastapi.responses import FileResponse
+from pathlib import Path
 
 from elasticsearch.exceptions import ApiError, NotFoundError, TransportError
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path as PathParam, Query, status
 from pydantic import StringConstraints
 
 from api.elasticsearch_client import obter_cliente_elasticsearch
@@ -34,7 +36,25 @@ MENSAGEM_ES_INDISPONIVEL = "Serviço de busca temporariamente indisponível."
 DESCRICAO_503_OPENAPI = (
     "Elasticsearch indisponível ou índice `enade-questoes` inexistente/indisponível."
 )
+
 PADRAO_QUESTAO_ID = r"^[A-Za-z0-9][A-Za-z0-9-]{2,127}$"
+
+EXTENSOES_IMAGEM_PERMITIDAS = {".png", ".jpg", ".jpeg", ".webp"}
+
+
+def _nome_imagem_valido(nome_arquivo: str) -> bool:
+    """Aceita somente nomes simples de arquivos de imagem."""
+    caminho = Path(nome_arquivo)
+
+    return (
+        bool(nome_arquivo)
+        and nome_arquivo not in {".", ".."}
+        and "/" not in nome_arquivo
+        and "\\" not in nome_arquivo
+        and caminho.name == nome_arquivo
+        and caminho.suffix.lower() in EXTENSOES_IMAGEM_PERMITIDAS
+    )
+
 
 TextoObrigatorio = Annotated[
     str,
@@ -283,7 +303,7 @@ def listar_questoes(
 def obter_questao_por_id(
     questao_id: Annotated[
         str,
-        Path(
+        PathParam(
             min_length=3,
             max_length=128,
             pattern=PADRAO_QUESTAO_ID,
@@ -317,6 +337,85 @@ def obter_questao_por_id(
     source = dict(resposta["_source"])
     source.setdefault("id", resposta.get("_id", questao_id))
     return QuestaoSchema.model_validate(source)
+
+
+@router.get(
+    "/api/questoes/{questao_id}/imagens/{nome_arquivo}",
+    tags=["Questões"],
+    summary="Recupera uma imagem associada a uma questão",
+)
+def obter_imagem_questao(
+    questao_id: Annotated[
+        str,
+        PathParam(
+            min_length=3,
+            max_length=128,
+            pattern=PADRAO_QUESTAO_ID,
+        ),
+    ],
+    nome_arquivo: str,
+    cliente: Any = Depends(obter_cliente_elasticsearch),
+) -> FileResponse:
+    questao = obter_questao_por_id(questao_id, cliente)
+
+    if not _nome_imagem_valido(nome_arquivo):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Imagem não encontrada.",
+        )
+
+
+    imagens_autorizadas = set(questao.imagens_enunciado or [])
+
+    for alternativa in questao.alternativas or []:
+        if alternativa.imagem:
+            imagens_autorizadas.add(alternativa.imagem)
+
+    caminho_relativo = f"imagens/{nome_arquivo}"
+
+    if caminho_relativo not in imagens_autorizadas:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Imagem não encontrada.",
+        )
+
+
+
+    raiz_projeto = Path(__file__).resolve().parent.parent
+
+    diretorios_por_ano = {
+        2017: "2017",
+        2021: "2021",
+    }
+
+    ano_diretorio = diretorios_por_ano.get(questao.ano)
+
+    if ano_diretorio is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Imagem não encontrada.",
+        )
+
+    diretorio_imagens = (
+        raiz_projeto
+        / "data"
+        / "processed"
+        / "enade"
+        / ano_diretorio
+        / "sistemas_de_informacao"
+        / "questoes_canonicas"
+        / "imagens"
+    ).resolve()
+
+    arquivo = (diretorio_imagens / nome_arquivo).resolve()
+
+    if not arquivo.is_relative_to(diretorio_imagens) or not arquivo.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Imagem não encontrada.",
+        )
+
+    return FileResponse(arquivo)
 
 
 @router.get(

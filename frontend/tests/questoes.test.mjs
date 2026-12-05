@@ -3,6 +3,7 @@ import { test, mock } from 'node:test'
 import {
   buscarQuestoes,
   obterQuestaoPorId,
+  obterUrlImagemQuestao,
 } from '../src/services/questoes.ts'
 
 test('apresenta erro adequado quando a API retorna 503', async () => {
@@ -180,5 +181,30 @@ test('consulta uma questão pelo identificador', async () => {
     assert.equal(fetchMock.mock.callCount(), 1)
   } finally {
     fetchMock.mock.restore()
+  }
+})
+
+
+test('gera URLs de imagens e rejeita caminhos inválidos', () => {
+  const id = 'enade-formacao-geral-2017-fg-obj-q01'
+
+  assert.equal(
+    obterUrlImagemQuestao(id, 'imagens/questao_01_graficos.png'),
+    `/api/questoes/${id}/imagens/questao_01_graficos.png`,
+  )
+
+  const caminhosInvalidos = [
+    '',
+    '../segredo.png',
+    'pasta/imagem.png',
+    'imagens/../segredo.png',
+    'imagens/arquivo.pdf',
+  ]
+
+  for (const caminho of caminhosInvalidos) {
+    assert.throws(
+      () => obterUrlImagemQuestao(id, caminho),
+      { message: 'Caminho de imagem inválido.' },
+    )
   }
 })

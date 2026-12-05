@@ -76,3 +76,16 @@ export async function obterQuestaoPorId(
 
   return (await resposta.json()) as Questao
 }
+
+export function obterUrlImagemQuestao(
+  questaoId: string,
+  caminhoImagem: string,
+): string {
+  const nomeArquivo = caminhoImagem.split('/').pop()
+
+  if (!nomeArquivo || !/^imagens\/[^/\\]+\.(png|jpe?g|webp)$/i.test(caminhoImagem)) {
+    throw new Error('Caminho de imagem inválido.')
+  }
+
+  return `/api/questoes/${encodeURIComponent(questaoId)}/imagens/${encodeURIComponent(nomeArquivo)}`
+}
