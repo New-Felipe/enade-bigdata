@@ -75,10 +75,13 @@ function App() {
         <section aria-labelledby="titulo-resultados" aria-live="polite">
           <h2 id="titulo-resultados">Resultados da pesquisa</h2>
 
-          <p>
-            {resultado.total} questão(ões) encontrada(s) para
-            "{resultado.termo}".
-          </p>
+        <p>
+          {resultado.total}{' '}
+          {resultado.total === 1
+            ? 'questão encontrada'
+            : 'questões encontradas'}{' '}
+          para "{resultado.termo}".
+        </p>
 
           {resultado.resultados.length === 0 ? (
             <p>Nenhuma questão encontrada para esse termo.</p>
@@ -90,11 +93,35 @@ function App() {
                     Questão {questao.numero_questao} — {questao.ano}
                   </h3>
 
-                  <p>
-                    {questao.curso} | {questao.tipo_questao}
-                  </p>
+                    <p>
+                      {questao.curso} | {questao.tipo_questao}
+                    </p>
 
-                  <p>{questao.enunciado}</p>
+                    {questao.texto_base && (
+                      <div className="texto-base">
+                        <strong>Texto-base</strong>
+                        <p>{questao.texto_base}</p>
+                      </div>
+                    )}
+
+                    <p>{questao.enunciado}</p>
+
+                    {questao.tipo_questao === 'objetiva' &&
+                      questao.alternativas &&
+                      questao.alternativas.length > 0 && (
+                        <div className="alternativas">
+                          <h4>Alternativas</h4>
+
+                          <ol>
+                            {questao.alternativas.map((alternativa) => (
+                              <li key={alternativa.letra}>
+                                <strong>{alternativa.letra})</strong>{' '}
+                                {alternativa.texto}
+                              </li>
+                            ))}
+                          </ol>
+                        </div>
+                      )}
                 </article>
               ))}
             </div>

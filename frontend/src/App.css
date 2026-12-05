@@ -108,3 +108,91 @@ form button:hover {
     width: 100%;
   }
 }
+
+
+/* Resultados da pesquisa */
+
+section + section {
+  margin-top: 28px;
+}
+
+article {
+  padding: 24px;
+  margin-top: 20px;
+  border: 1px solid #dfe7f0;
+  border-radius: 12px;
+  background-color: #f8fafc;
+}
+
+article h3 {
+  margin: 0 0 12px;
+  color: #17365d;
+  font-size: 1.2rem;
+}
+
+article p {
+  margin-bottom: 12px;
+  line-height: 1.6;
+}
+
+article p:last-child {
+  margin-bottom: 0;
+}
+
+@media (max-width: 600px) {
+  article {
+    padding: 18px;
+  }
+}
+
+
+/* Texto-base das questões */
+
+.texto-base {
+  margin: 20px 0;
+  padding: 18px;
+  background-color: #eef4fb;
+  border-left: 4px solid #174b86;
+  border-radius: 8px;
+}
+
+.texto-base strong {
+  color: #17365d;
+}
+
+.texto-base p {
+  margin: 10px 0 0;
+}
+
+/* Alternativas das questões */
+
+.alternativas {
+  margin-top: 24px;
+}
+
+.alternativas h4 {
+  margin: 0 0 14px;
+  color: #17365d;
+  font-size: 1rem;
+}
+
+.alternativas ol {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.alternativas li {
+  padding: 14px 16px;
+  background-color: #ffffff;
+  border: 1px solid #dfe7f0;
+  border-radius: 8px;
+  line-height: 1.6;
+}
+
+.alternativas li strong {
+  color: #174b86;
+}
