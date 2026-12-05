@@ -13,6 +13,8 @@ from elastic_transport import (
     ObjectApiResponse,
 )
 from elasticsearch.exceptions import ApiError, NotFoundError
+from api.routes import _nome_imagem_valido
+from api.schemas import EXEMPLO_QUESTAO_COM_IMAGENS
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
@@ -72,6 +74,94 @@ class TestAPIEnade(unittest.TestCase):
         self.cliente_es = Mock()
         self.app = criar_app(cliente_es=self.cliente_es)
         self.client = TestClient(self.app, raise_server_exceptions=False)
+
+
+    def test_imagem_questao_inexistente_retorna_404(self):
+        """Não permite acessar imagens de questões inexistentes."""
+        self.cliente_es.get.side_effect = _criar_not_found_error()
+
+        resposta = self.client.get(
+            "/api/questoes/questao-inexistente/imagens/exemplo.png"
+        )
+
+        self.assertEqual(resposta.status_code, 404)
+        self.cliente_es.get.assert_called_once()
+
+
+    def test_imagem_autorizada_retorna_200(self):
+        """Entrega uma imagem vinculada a uma questão existente."""
+        from api.schemas import EXEMPLO_QUESTAO_COM_IMAGENS
+
+        questao = {
+            **EXEMPLO_QUESTAO_COM_IMAGENS,
+            "id": "enade-formacao-geral-2017-fg-obj-q01",
+            "ano": 2017,
+            "imagens_enunciado": ["imagens/questao_01_graficos.png"],
+        }
+
+        self.cliente_es.get.return_value = {
+            "_id": questao["id"],
+            "found": True,
+            "_source": questao,
+        }
+
+        resposta = self.client.get(
+            "/api/questoes/enade-formacao-geral-2017-fg-obj-q01"
+            "/imagens/questao_01_graficos.png"
+        )
+
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual(resposta.headers["content-type"], "image/png")
+        self.assertTrue(resposta.content)
+        self.cliente_es.get.assert_called_once()
+
+
+    def test_imagem_nao_associada_questao_retorna_404(self):
+        """Impede acesso a imagens não associadas à questão."""
+        self.cliente_es.get.return_value = {
+            "_id": "enade-sistemas-de-informacao-2021-ce-obj-q33",
+            "found": True,
+            "_source": EXEMPLO_QUESTAO_COM_IMAGENS,
+        }
+
+        resposta = self.client.get(
+            "/api/questoes/"
+            "enade-sistemas-de-informacao-2021-ce-obj-q33"
+            "/imagens/arquivo-nao-autorizado.png"
+        )
+
+        self.assertEqual(resposta.status_code, 404)
+        self.cliente_es.get.assert_called_once()
+
+
+    def test_validacao_nome_imagem(self):
+        """Aceita imagens válidas e rejeita caminhos não autorizados."""
+        nomes_validos = [
+            "questao_01_graficos.png",
+            "questao_33_A.jpg",
+            "diagrama.jpeg",
+            "imagem.webp",
+        ]
+
+        nomes_invalidos = [
+            "",
+            ".",
+            "..",
+            "../segredo.png",
+            "..\\segredo.png",
+            "pasta/imagem.png",
+            "pasta\\imagem.png",
+            "arquivo.pdf",
+            "arquivo.txt",
+        ]
+
+        for nome in nomes_validos:
+            with self.subTest(nome=nome):
+                self.assertTrue(_nome_imagem_valido(nome))
+
+        for nome in nomes_invalidos:
+            with self.subTest(nome=nome):
+                self.assertFalse(_nome_imagem_valido(nome))
 
     # ------------------------------------------------------------------
     # Health

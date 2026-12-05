@@ -1,0 +1,91 @@
+import type { Questao, RespostaBuscaQuestoes } from '../types/questao'
+
+export interface FiltrosBusca {
+  ano?: number
+  curso?: string
+  tipo_questao?: 'objetiva' | 'discursiva'
+  limite?: number
+}
+
+export async function buscarQuestoes(
+  termo: string,
+  filtros: FiltrosBusca = {},
+): Promise<RespostaBuscaQuestoes> {
+  const termoNormalizado = termo.trim()
+
+  if (!termoNormalizado) {
+    throw new Error('Informe um termo para pesquisar.')
+  }
+
+  const parametros = new URLSearchParams({
+    termo: termoNormalizado,
+  })
+
+  if (filtros.ano !== undefined) {
+    parametros.set('ano', String(filtros.ano))
+  }
+
+  if (filtros.curso?.trim()) {
+    parametros.set('curso', filtros.curso.trim())
+  }
+
+  if (filtros.tipo_questao) {
+    parametros.set('tipo_questao', filtros.tipo_questao)
+  }
+
+  if (filtros.limite !== undefined) {
+    parametros.set('limite', String(filtros.limite))
+  }
+
+  const resposta = await fetch(
+    `/api/questoes?${parametros.toString()}`,
+  )
+
+  if (!resposta.ok) {
+    if (resposta.status === 503) {
+      throw new Error(
+        'O serviço de busca está temporariamente indisponível.',
+      )
+    }
+
+    throw new Error('Não foi possível pesquisar as questões.')
+  }
+
+  return (await resposta.json()) as RespostaBuscaQuestoes
+}
+
+
+export async function obterQuestaoPorId(
+  id: string,
+): Promise<Questao> {
+  const resposta = await fetch(
+    `/api/questoes/${encodeURIComponent(id)}`,
+  )
+
+  if (!resposta.ok) {
+    if (resposta.status === 404) {
+      throw new Error('Questão não encontrada.')
+    }
+
+    if (resposta.status === 503) {
+      throw new Error('O serviço de busca está temporariamente indisponível.')
+    }
+
+    throw new Error('Não foi possível carregar os detalhes da questão.')
+  }
+
+  return (await resposta.json()) as Questao
+}
+
+export function obterUrlImagemQuestao(
+  questaoId: string,
+  caminhoImagem: string,
+): string {
+  const nomeArquivo = caminhoImagem.split('/').pop()
+
+  if (!nomeArquivo || !/^imagens\/[^/\\]+\.(png|jpe?g|webp)$/i.test(caminhoImagem)) {
+    throw new Error('Caminho de imagem inválido.')
+  }
+
+  return `/api/questoes/${encodeURIComponent(questaoId)}/imagens/${encodeURIComponent(nomeArquivo)}`
+}
