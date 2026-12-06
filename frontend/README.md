@@ -9,53 +9,70 @@ Desenvolvida com **React, TypeScript e Vite**, consumindo a API REST do projeto 
 - Node.js e npm.
 - Python e dependências do backend instaladas no ambiente virtual `.venv`.
 - Docker Desktop.
-- Elasticsearch configurado pelo `docker-compose.yml` da raiz do projeto.
+- Elasticsearch, Redis e OpenLDAP configurados pelo `docker-compose.yml` da raiz do projeto.
+- Arquivo `.env` configurado com as variáveis necessárias para a API e a autenticação.
 
 ## 2. Executando o projeto
 
 Os comandos abaixo consideram o Windows PowerShell.
 
-### 2.1. Iniciar o Elasticsearch
+### 2.1. Iniciar os serviços Docker
 
-Na raiz do repositório:
+Na raiz do repositório, execute:
 
 ```powershell
-docker compose up -d elasticsearch
+docker compose up -d elasticsearch redis openldap
 ```
 
-Verificar a disponibilidade:
+Os serviços utilizados são:
+
+- Elasticsearch: armazenamento e busca das questões.
+- Redis: gerenciamento das listas persistentes.
+- OpenLDAP: autenticação dos usuários.
+
+Verifique os containers:
 
 ```powershell
-Invoke-RestMethod -Uri "http://127.0.0.1:9200"
+docker ps
 ```
 
 ### 2.2. Iniciar a API REST
 
-Na raiz do repositório:
+Na raiz do repositório, configure o arquivo `.env`
+com as variáveis necessárias para os serviços.
+
+Nunca versione senhas, tokens ou certificados privados.
+
+Inicie a API:
 
 ```powershell
-.\.venv\Scripts\python.exe -m uvicorn api.main:app --host 127.0.0.1 --port 8001
+.\.venv\Scripts\python.exe -c "from dotenv import load_dotenv; load_dotenv(); import uvicorn; uvicorn.run('api.main:app', host='127.0.0.1', port=8001)"
 ```
 
-A API ficará disponível em `http://127.0.0.1:8001`.
+A API ficará disponível em:
 
-O Elasticsearch precisa estar acessível e conter o índice de questões para que as pesquisas retornem resultados.
+`http://127.0.0.1:8001`
+
+O Elasticsearch deve conter questões indexadas para que
+as pesquisas retornem resultados.
 
 ### 2.3. Iniciar o frontend
 
-Abra outro terminal:
+Abra outro terminal e execute:
 
 ```powershell
 cd frontend
-npm.cmd install
-npm.cmd run dev -- --host 127.0.0.1 --port 5175 --strictPort
+npm install
+npm run dev -- --host 127.0.0.1 --port 5174 --strictPort
 ```
 
 Acesse:
 
-`http://127.0.0.1:5175/`
+`http://127.0.0.1:5174/`
 
-As portas 8001 e 5175 foram escolhidas para evitar conflitos com outros projetos locais.
+O frontend utiliza o proxy do Vite para se comunicar
+com a API REST na porta 8001.
+
 
 ## 3. Integração com a API
 
@@ -67,49 +84,63 @@ Endpoints utilizados:
 
 | Método | Endpoint | Finalidade |
 |---|---|---|
-| GET | `/api/questoes` | Pesquisa textual e filtros |
+| POST | `/api/auth/login` | Autenticação LDAP/JWT |
+| GET | `/api/questoes` | Pesquisa textual, filtros e paginação |
 | GET | `/api/questoes/{questao_id}` | Consulta detalhada |
+| GET | `/api/lista` | Consulta da lista persistente no Redis |
+| POST | `/api/lista/questoes` | Adição de questão à lista |
+| DELETE | `/api/lista/questoes/{questao_id}` | Remoção de questão |
+| GET | `/api/lista/exportar/json` | Exportação JSON |
+| GET | `/api/lista/exportar/pdf` | Exportação PDF |
 | GET | `/health` | Verificação da API |
 
 O endpoint `/api/estatisticas` também está disponível no backend, mas ainda não foi integrado à interface.
 
 O proxy do Vite funciona durante o desenvolvimento local. A implantação em produção exige configuração própria para acesso à API.
 
+
 ## 4. Funcionalidades
 
-- Pesquisa textual de questões do ENADE.
-- Filtros combinados por ano, curso e tipo de questão.
-- Seleção do limite de resultados, até 50 questões.
-- Exibição de texto-base, enunciado e alternativas.
-- Consulta detalhada por identificador.
-- Lista temporária de questões selecionadas.
-- Adição e remoção de questões, sem duplicatas.
-- Exportação local da lista em JSON.
-- Estados básicos de carregamento, erro e ausência de resultados.
-- Layout responsivo.
+- Login e logout com autenticação LDAP/JWT.
+- Perfis Estudante e Professor, com permissões específicas.
+- Busca textual de questões ENADE.
+- Filtros combinados por ano, curso, área, tipo de conteúdo e tipo de questão.
+- Paginação e estados de carregamento, erro e ausência de resultados.
+- Exibição de enunciados, alternativas e metadados.
+- Visualização de imagens disponibilizadas pela API com autenticação.
+- Consulta detalhada das questões.
+- Adição e remoção de questões em lista persistente no Redis.
+- Recuperação da lista ao realizar login.
+- Exportação de questões em JSON e PDF pelo backend.
+- Exportação com gabarito para professores autorizados.
+- Layout responsivo com adaptação dos filtros e botões para telas menores.
 
-## 5. Limitações atuais
+## 5. Limitações e observações
 
-- A API de pesquisa ainda não disponibiliza paginação por página ou deslocamento.
-- A lista de questões é mantida apenas na memória do navegador e não possui persistência no Redis.
-- A exportação JSON é realizada localmente, sem endpoint de exportação.
-- A exportação PDF ainda não está implementada.
-- Login, logout e permissões por perfil dependem da integração com os mecanismos de autenticação e autorização do backend.
-- A interface ainda não oferece filtros por área e tipo de conteúdo.
-- A renderização de conteúdos especiais, como imagens, fórmulas, tabelas e diagramas, precisa de validação e implementação adicional.
+- Os resultados dependem das questões existentes no índice Elasticsearch.
+- No ambiente local verificado em 06/12/2026, havia duas questões indexadas: uma de 2017 e uma de 2023. Não havia questões de 2021.
+- Imagens são suportadas quando disponibilizadas pela API. A apresentação de fórmulas, tabelas e diagramas complexos ainda precisa de validação específica.
+- O proxy do Vite é utilizado no desenvolvimento. A implantação em produção exige configuração própria para comunicação com a API.
+- A autorização efetiva é realizada pelo backend; a ocultação de controles no frontend é complementar.
 
 ## 6. Validação
 
 Na pasta `frontend`, execute:
 
 ```powershell
-npm.cmd run build
-npm.cmd run lint
+npm run lint
+npm run build
+npm test
 ```
 
-O primeiro comando valida o TypeScript e gera os arquivos de produção em `dist/`.
+A validação realizada em 06/12/2026 apresentou:
 
-O segundo executa o ESLint.
+- ESLint aprovado.
+- Build TypeScript/Vite aprovado.
+- 22 testes automatizados aprovados.
+- Exportação JSON e PDF validada com os perfis Estudante e Professor.
+- Exportação com gabarito confirmada para Professor.
+- Verificação visual inicial da interface em modo móvel.
 
 ## 7. Organização do código
 
