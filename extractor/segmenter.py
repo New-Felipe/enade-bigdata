@@ -849,7 +849,7 @@ def identificar_titulo_ocr(linha):
     normalizado = normalizar_texto(linha.strip())
     padrao = re.compile(
         r"^QUESTAO\s*(?:(DISCURSIVA)\s*)?(\d{1,2})"
-        r"(?:\s*[\u2013\u2014\u2015\u2500=>-]+)?$"
+        r"(?:\s*[\s\u2013\u2014\u2015\u2500=>._-]+)?$"
     )
     resultado = padrao.fullmatch(normalizado)
     if not resultado:

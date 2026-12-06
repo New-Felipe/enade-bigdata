@@ -7,6 +7,7 @@ from extractor.segmenter import (
 class TestIdentificarTituloOCR(unittest.TestCase):
     def test_titulos_com_tracos_decorativos(self):
         amostras = {
+            4: "QUEST\u00c3O 04 \u2014\u2014\u2014\u2014\u2014\u2014.",
             15: "QUEST\u00c3O 15 \u2014\u2014\u2014",
             16: "QUEST\u00c3O 16 \u2014\u2014",
             24: "QUEST\u00c3O 24 \u2014\u2014\u2014",
@@ -72,6 +73,10 @@ class TestIdentificarTituloOCR(unittest.TestCase):
                         "tipo_questao": "discursiva",
                     },
                 )
+        self.assertEqual(
+            identificar_titulo_ocr("QUEST\u00c3O DISCURSIVA 05 \u2014\u2014\u2014\u2014 ="),
+            {"numero_questao": 5, "tipo_questao": "discursiva"},
+        )
 
 if __name__ == "__main__":
     unittest.main()
