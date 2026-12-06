@@ -1,0 +1,2 @@
+run_id,instante_interrupcao_s,duracao_indisponibilidade_s,lag_maximo_observado,tempo_recuperacao_s,mensagens_validas_esperadas_fase1_2,documentos_indexados_pos_recuperacao,mensagens_invalidas_enviadas,mensagens_na_dlq,reprocessamento_enviado,documentos_pos_reprocessamento,duplicacoes_indevidas,falha_temporaria_es_preservou_offsets,documentos_finais_pos_recuperacao_es,perdas_de_dados,lag_final,semantica_observada
+r4,4.912,4.224,175,12.991,200,200,10,10,50,200,0,True,210,0,0,entrega pelo menos uma vez (at-least-once) com escrita idempotente por _id deterministico

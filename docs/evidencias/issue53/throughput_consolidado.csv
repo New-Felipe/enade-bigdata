@@ -1,0 +1,4 @@
+volume,repeticoes,publicados_medio,consumidos_medio,indexados_medio,erros_total,duracao_publicacao_media_s,duracao_consumo_media_s,duracao_e2e_media_s,throughput_produtor_medio_docs_s,throughput_consumidor_medio_docs_s,throughput_e2e_medio_docs_s
+50,3,50,50,50,0,0.146,4.3336,4.5029,342.58,11.54,11.11
+200,3,200,200,200,0,0.1833,5.3268,5.5329,1092.72,37.56,36.15
+500,3,500,500,500,0,0.2607,7.1917,7.4736,1919.74,69.61,66.98
