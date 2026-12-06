@@ -49,7 +49,7 @@ A integração inicial com o Elasticsearch (indexação, busca por enunciado, fi
 - MIT Kerberos KDC (realm `ENADE.LOCAL`, SASL/GSSAPI)
 - FastAPI 0.165.0 / Uvicorn 0.54.0 / Pydantic
 - HTTPX 0.28.1 (testes HTTP)
-- Frontend web (a definir)
+- Frontend web (em desenvolvimento na Issue #52 / PR #60 — pendente de integração na Fase 2 da Issue #54)
 
 ## Estrutura do projeto
 
@@ -206,19 +206,13 @@ de persistência, identificando os documentos pelo ID da questão.
 - Configuração por variáveis de ambiente para URL, timeout e retentativas do cliente Elasticsearch.
 - Documentação interativa OpenAPI/Swagger (`/docs` e `/openapi.json`) com exemplos compatíveis com o schema canônico.
 
-Cache com Redis, gestão de sessões, exportação e autenticação permanecem planejados para etapas posteriores.
+Cache com Redis, gestão de sessões, exportação JSON/PDF e autenticação LDAP/JWT/RBAC encontram-se implementados na `main` (detalhados nas seções de Segurança e Complementação da API REST abaixo).
 
-## Funcionalidades planejadas
+## Funcionalidades pendentes / em andamento
 
-- Compatibilização dos JSONs intermediários da extração com o Schema canônico (Issue #1).
-- Tratamento de fórmulas, diagramas, tabelas e imagens.
-- Ampliação das consultas para filtros por área e competência.
-- Ampliação da busca textual para texto-base, alternativas e outros campos.
-- Cache de consultas com Redis.
-- Sessão e lista de questões.
-- Perfis de acesso para Estudante e Professor.
-- Exportação de questões em PDF ou JSON.
-- Integração de autenticação e segurança entre serviços.
+- **Interface web (Issue #52 / PR #60):** em desenvolvimento separado; pendente de conclusão e integração com a API REST autenticada.
+- **Fase 2 da Issue #54:** habilitação coordenada de CORS na API, validação ponta a ponta no navegador (PDF → API → Interface Web), capturas de tela da UI e apresentação final completa.
+- **Evoluções incrementais planejadas (pós-entrega base):** ampliação de filtros/busca além de `enunciado` (em coordenação com PR #60), lista de revogação JWT (`jti`) em Redis e catalogação oficial do ENADE 2017 em `data/catalogo.json`.
 
 ## Execução
 
@@ -325,19 +319,27 @@ Invoke-RestMethod -Uri "http://localhost:9200/enade-questoes/_count"
 
 **Importante:** o índice deve existir antes da execução do consumidor, pois seu mapping define a estrutura e os analisadores utilizados nas pesquisas.
 
-### 4. Publicar uma questão
+### 4. Publicar questões no Kafka (unitário ou lote canônico)
 
-Executar o produtor:
+**Publicação unitária (exemplo único):**
 
 ```powershell
 .\.venv\Scripts\python.exe .\producer\publicar_questao.py
 ```
 
-O produtor publica o documento disponível em:
+O produtor publica o documento disponível em `docs/exemplos/questao-objetiva.json` (ou o arquivo indicado em `QUESTAO_ARQUIVO`).
 
-`docs/exemplos/questao-objetiva.json`
+**Publicação em lote dos JSONs canônicos gerados pelo extrator (Issue #54):**
 
-Os logs informam o identificador da questão, o tópico, a partição e o offset.
+```powershell
+# Validação prévia sem conectar ao broker (--dry-run)
+.\.venv\Scripts\python.exe -m producer.publicar_lote_canonico --diretorio data/processed/enade/2021/sistemas_de_informacao/questoes_canonicas --dry-run
+
+# Publicação no tópico enade-questoes com chave determinística (id) e acks=all
+.\.venv\Scripts\python.exe -m producer.publicar_lote_canonico --diretorio data/processed/enade/2021/sistemas_de_informacao/questoes_canonicas
+```
+
+Os logs informam o identificador da questão, o tópico, a partição e o offset. Ambos os produtores reutilizam a configuração opcional de segurança `SASL_SSL`/`GSSAPI` via variáveis de ambiente.
 
 ### 5. Executar o consumidor
 
@@ -671,14 +673,19 @@ Cenários cobertos:
 ### Executar todos os testes
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m pytest -q
 ```
 
-**Resultado da suíte completa (`tests/`): 53 testes executados, 53 aprovados (19 de Kafka, 3 de consultas Elasticsearch e 31 da API REST).**
+**Resultado consolidado da suíte offline (`tests/`):** `282 passed, 23 skipped, 195 subtests passed` (os `23` skips correspondem exclusivamente a testes condicionais de PDFs locais/Tesseract e serviços ao vivo com `RUN_LIVE_SECURITY_TESTS=1` ou `RUN_LIVE_REDIS_TESTS=1`).
 
-Também foram realizados testes funcionais com Kafka e Elasticsearch reais,
-incluindo indexação, consultas, filtros, agregações, prevenção de documentos
-duplicados por ID e recuperação após falhas controladas.
+Com a pilha de segurança ativa (`enade-openldap` e `enade-elasticsearch-sec`):
+
+```powershell
+$env:RUN_LIVE_SECURITY_TESTS = "1"
+.\.venv\Scripts\python.exe -m pytest tests/test_integracao_ldap_real.py tests/test_seguranca_servicos.py -v
+```
+
+Também foram executados testes integrados reais ponta a ponta com PDFs oficiais do ENADE 2021, Kafka, Elasticsearch, Redis, OpenLDAP LDAPS e exportação PDF com imagens reais (documentados em [docs/entrega_final/arquitetura_e_integracao.md](docs/entrega_final/arquitetura_e_integracao.md)).
 
 ### Validação do modelo ENADE
 
@@ -692,13 +699,10 @@ O validador verifica os exemplos, o JSON Schema e as regras semânticas aplicáv
 
 ## Segurança
 
-Credenciais e arquivos sensíveis não devem ser versionados.
+Credenciais e arquivos sensíveis não devem ser versionados. Utilize `.env.example` como referência para configurações locais.
 
-Utilize o arquivo `.env.example` como referência para configurações locais.
-
-A configuração atual do Kafka utiliza comunicação PLAINTEXT em ambiente de desenvolvimento. Não deve ser exposta diretamente à internet.
-
-Autenticação, autorização e comunicação segura entre os serviços deverão ser incorporadas conforme a evolução da arquitetura.
+- O perfil base (`docker-compose.yml`) mantém Kafka `PLAINTEXT` e Elasticsearch sem TLS apenas para desenvolvimento local isolado; não deve ser exposto à internet.
+- O perfil seguro (`docker-compose.security.yml` + OpenLDAP + MIT Kerberos KDC) implementa autenticação LDAP sobre TLS/StartTLS, JWT HS256 + RBAC na API, Kafka `SASL_SSL`/GSSAPI com ACLs deny-by-default e Elasticsearch HTTPS com contas de menor privilégio (detalhes na seção **Segurança, Autenticação LDAP, RBAC e Kerberos — Issue #51**).
 
 ## Documentação
 
@@ -1185,12 +1189,20 @@ $env:RUN_LIVE_SECURITY_TESTS = "1"
 - **Suíte reproduzível:** `benchmarks/issue53/` (`runner.py`, `bench_ingestao_lag.py`, `bench_http_redis.py`, `bench_resiliencia.py`, `estatisticas.py`, `graficos.py`) e testes automatizados em `tests/test_benchmarks_issue53.py`.
 - **Evidências e relatório técnico:** [Análise Experimental de Desempenho, Confiabilidade e Resiliência](docs/evidencias/issue53/relatorio_issue53.md), CSVs brutos/consolidados e 7 gráficos PNG em `docs/evidencias/issue53/graficos/`.
 
-## Próximos passos
+### Integração e Preparação da Entrega Final — Issue #54 (Fase 1 — Backend)
 
-- Compatibilização dos JSONs intermediários da extração (Issue #3) com o Schema canônico (Issue #1 / Issue #47) para integração posterior ao pipeline Kafka → Elasticsearch.
-- Evoluções incrementais da Issue #49: ampliação de filtros (área, competência e outros metadados) e expansão da busca textual para texto-base e alternativas.
-- Integração com API, cache com Redis e mecanismos de consulta.
-- Ampliação das funcionalidades de segurança e observabilidade.
+> **Estado:** Fase 1 (backend integrado, validado e documentado) concluída localmente; **Issue #54 permanece aberta** aguardando a conclusão da interface web (**Issue #52 / PR #60**) para a Fase 2 (integração frontend ↔ backend e apresentação final).
+
+- **Arquitetura integrada, contratos da API e consolidação de evidências:** [docs/entrega_final/arquitetura_e_integracao.md](docs/entrega_final/arquitetura_e_integracao.md)
+- **Matriz completa de requisitos (Issue #54):** [docs/entrega_final/matriz_requisitos_issue54.md](docs/entrega_final/matriz_requisitos_issue54.md)
+- **Roteiro de demonstração do pipeline backend:** [docs/entrega_final/roteiro_demonstracao_backend.md](docs/entrega_final/roteiro_demonstracao_backend.md)
+- **Publicador em lote de questões canônicas:** `producer/publicar_lote_canonico.py` e testes em `tests/test_integracao_pipeline_issue54.py`.
+
+## Próximos passos (Fase 2 — Pós-Issue #52)
+
+- Conclusão e revisão da interface web (**Issue #52 / PR #60**).
+- Configuração coordenada de CORS em `api/main.py` e validação ponta a ponta no navegador (PDF oficial → API autenticada → Interface Web).
+- Capturas de tela reais da interface, validação de fluxos visuais de `estudante` e `professor` e finalização da apresentação acadêmica para encerramento da Issue #54.
 
 ## Disciplina
 
