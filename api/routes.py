@@ -1,13 +1,14 @@
 """Rotas HTTP da API REST ENADE Big Data."""
 
 import logging
-from typing import Annotated, Any, Literal
-from fastapi.responses import FileResponse
 from pathlib import Path
+from typing import Annotated, Any, Literal
 
 from elasticsearch.exceptions import ApiError, NotFoundError, TransportError
-from fastapi import APIRouter, Depends, HTTPException, Path as PathParam, Query, status
-from pydantic import StringConstraints
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import Path as PathParam
+from fastapi.responses import FileResponse
+from pydantic import StringConstraints, ValidationError
 
 from api.auth.dependencies import (
     MENSAGEM_NAO_AUTENTICADO,
@@ -17,14 +18,14 @@ from api.auth.dependencies import (
 from api.auth.models import UsuarioAutenticado
 from api.elasticsearch_client import obter_cliente_elasticsearch
 from api.schemas import (
-    AgregacaoAnoItem,
-    AgregacaoTextoItem,
-    BuscaQuestoesResponse,
     EXEMPLO_BUSCA_QUESTOES,
     EXEMPLO_ESTATISTICAS,
     EXEMPLO_QUESTAO_COM_IMAGENS,
     EXEMPLO_QUESTAO_DISCURSIVA,
     EXEMPLO_QUESTAO_OBJETIVA,
+    AgregacaoAnoItem,
+    AgregacaoTextoItem,
+    BuscaQuestoesResponse,
     ErroResponse,
     EstatisticasResponse,
     FiltrosBuscaResponse,
@@ -468,6 +469,8 @@ def obter_questao_por_id(
     summary="Recupera uma imagem associada a uma questão",
 )
 def obter_imagem_questao(
+    request: Request,
+    response: Response,
     questao_id: Annotated[
         str,
         PathParam(
@@ -478,8 +481,16 @@ def obter_imagem_questao(
     ],
     nome_arquivo: str,
     cliente: Any = Depends(obter_cliente_elasticsearch),
+    _usuario: UsuarioAutenticado = Depends(
+        exigir_perfis("estudante", "professor")
+    ),
 ) -> FileResponse:
-    questao = obter_questao_por_id(questao_id, cliente)
+    questao = obter_questao_por_id(
+        request=request,
+        response=response,
+        questao_id=questao_id,
+        cliente=cliente,
+    )
 
     if not _nome_imagem_valido(nome_arquivo):
         raise HTTPException(
