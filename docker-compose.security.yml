@@ -1,0 +1,245 @@
+# Overlay de seguranca servico-a-servico (Issue #51)
+# Uso: docker compose -f docker-compose.yml -f docker-compose.security.yml --env-file .env up -d openldap kdc kafka-krb5 elasticsearch-sec elasticsearch-sec-bootstrap
+# Preserva intactos os servicos e volumes padrao (enade-kafka, enade-elasticsearch, kafka-data, elasticsearch-data).
+
+services:
+  kafka-krb5-certs:
+    image: enade-openldap:bookworm-2.5
+    container_name: enade-kafka-krb5-certs
+    user: "0:0"
+    environment:
+      KAFKA_TLS_STORE_PASSWORD: ${KAFKA_TLS_STORE_PASSWORD:?Defina KAFKA_TLS_STORE_PASSWORD no .env}
+    entrypoint:
+      - /bin/bash
+      - -c
+      - "tr -d '\\r' < /usr/local/bin/generate_kafka_tls.sh | bash"
+    volumes:
+      - kafka-krb5-tls:/certs
+      - ./security/kerberos/generate_kafka_tls.sh:/usr/local/bin/generate_kafka_tls.sh:ro
+      - ./security/kerberos/secrets:/public
+
+  kafka-krb5:
+    image: apache/kafka:3.9.1
+    container_name: enade-kafka-krb5
+    hostname: kafka-krb5
+    depends_on:
+      kdc:
+        condition: service_healthy
+      kafka-krb5-certs:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:29094:29094"
+    environment:
+      KAFKA_NODE_ID: 2
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:9094,EXTERNAL://:29094,CONTROLLER://:9095
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-krb5:9094,EXTERNAL://localhost:29094
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:SASL_SSL,INTERNAL:SASL_SSL,EXTERNAL:SASL_SSL
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 2@kafka-krb5:9095
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_SASL_ENABLED_MECHANISMS: GSSAPI
+      KAFKA_SASL_MECHANISM_INTER_BROKER_PROTOCOL: GSSAPI
+      KAFKA_SASL_MECHANISM_CONTROLLER_PROTOCOL: GSSAPI
+      KAFKA_SASL_KERBEROS_SERVICE_NAME: kafka
+      KAFKA_SSL_KEYSTORE_TYPE: PKCS12
+      KAFKA_SSL_KEYSTORE_LOCATION: /etc/kafka/tls/kafka.keystore.p12
+      KAFKA_SSL_KEYSTORE_PASSWORD: ${KAFKA_TLS_STORE_PASSWORD:?Defina KAFKA_TLS_STORE_PASSWORD no .env}
+      KAFKA_SSL_KEY_PASSWORD: ${KAFKA_TLS_STORE_PASSWORD:?Defina KAFKA_TLS_STORE_PASSWORD no .env}
+      KAFKA_SSL_TRUSTSTORE_TYPE: PEM
+      KAFKA_SSL_TRUSTSTORE_LOCATION: /etc/kafka/tls/ca.crt
+      KAFKA_SSL_CLIENT_AUTH: none
+      KAFKA_SSL_ENDPOINT_IDENTIFICATION_ALGORITHM: https
+      # JAAS por listener garantindo SPN exato em INTERNAL/CONTROLLER (kafka/kafka-krb5) e EXTERNAL (kafka/localhost)
+      KAFKA_LISTENER_NAME_INTERNAL_GSSAPI_SASL_JAAS_CONFIG: >-
+        com.sun.security.auth.module.Krb5LoginModule required
+        useKeyTab=true storeKey=true
+        keyTab="/var/krb5/keytab/kafka.keytab"
+        principal="kafka/kafka-krb5@ENADE.LOCAL";
+      KAFKA_LISTENER_NAME_CONTROLLER_GSSAPI_SASL_JAAS_CONFIG: >-
+        com.sun.security.auth.module.Krb5LoginModule required
+        useKeyTab=true storeKey=true
+        keyTab="/var/krb5/keytab/kafka.keytab"
+        principal="kafka/kafka-krb5@ENADE.LOCAL";
+      KAFKA_LISTENER_NAME_EXTERNAL_GSSAPI_SASL_JAAS_CONFIG: >-
+        com.sun.security.auth.module.Krb5LoginModule required
+        useKeyTab=true storeKey=true
+        keyTab="/var/krb5/keytab/kafka.keytab"
+        principal="kafka/localhost@ENADE.LOCAL";
+      KAFKA_AUTHORIZER_CLASS_NAME: org.apache.kafka.metadata.authorizer.StandardAuthorizer
+      KAFKA_ALLOW_EVERYONE_IF_NO_ACL_FOUND: "false"
+      KAFKA_SUPER_USERS: User:kafka
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_OPTS: >-
+        -Djava.security.auth.login.config=/etc/kafka/jaas/kafka_server_jaas.conf
+        -Djava.security.krb5.conf=/etc/krb5.conf
+    volumes:
+      - kafka-krb5-data:/var/lib/kafka/data
+      - kafka-krb5-tls:/etc/kafka/tls:ro
+      - kdc-keytab-kafka:/var/krb5/keytab:ro
+      - ./security/kerberos/krb5.conf:/etc/krb5.conf:ro
+      - ./security/kerberos/jaas:/etc/kafka/jaas:ro
+      - ./security/kerberos/configure_kafka_acls.sh:/usr/local/bin/configure_kafka_acls.sh:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "KAFKA_OPTS='-Djava.security.auth.login.config=/etc/kafka/jaas/kafka_server_jaas.conf -Djava.security.krb5.conf=/etc/krb5.conf' /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka-krb5:9094 --command-config /etc/kafka/jaas/client_gssapi.properties >/dev/null 2>&1"
+        ]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 25s
+
+  elasticsearch-sec-certs:
+    image: enade-openldap:bookworm-2.5
+    container_name: enade-elasticsearch-sec-certs
+    user: "0:0"
+    entrypoint:
+      - /bin/bash
+      - -c
+      - "tr -d '\\r' < /usr/local/bin/generate_certs.sh | bash"
+    volumes:
+      - elasticsearch-sec-certs:/certs
+      - ./security/elasticsearch/generate_certs.sh:/usr/local/bin/generate_certs.sh:ro
+      - ./security/elasticsearch/secrets:/public
+
+  elasticsearch-sec:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    container_name: enade-elasticsearch-sec
+    hostname: elasticsearch-sec
+    depends_on:
+      elasticsearch-sec-certs:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:9201:9200"
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "true"
+      xpack.security.enrollment.enabled: "false"
+      xpack.security.http.ssl.enabled: "true"
+      xpack.security.http.ssl.key: /usr/share/elasticsearch/config/certs/http.key
+      xpack.security.http.ssl.certificate: /usr/share/elasticsearch/config/certs/http.crt
+      xpack.security.http.ssl.certificate_authorities: /usr/share/elasticsearch/config/certs/ca.crt
+      xpack.security.transport.ssl.enabled: "false"
+      ELASTIC_PASSWORD: ${ELASTIC_SEC_PASSWORD:?Defina ELASTIC_SEC_PASSWORD no .env}
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    volumes:
+      - elasticsearch-sec-data:/usr/share/elasticsearch/data
+      - elasticsearch-sec-certs:/usr/share/elasticsearch/config/certs:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "curl -s -o /dev/null -w '%{http_code}' --cacert /usr/share/elasticsearch/config/certs/ca.crt https://127.0.0.1:9200 | grep -qE '^(200|401)$'"
+        ]
+      interval: 15s
+      timeout: 10s
+      retries: 12
+      start_period: 30s
+
+  elasticsearch-sec-bootstrap:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    container_name: enade-elasticsearch-sec-bootstrap
+    depends_on:
+      elasticsearch-sec:
+        condition: service_healthy
+    environment:
+      ELASTICSEARCH_URL: https://elasticsearch-sec:9200
+      ELASTICSEARCH_CA_CERTS: /usr/share/elasticsearch/config/certs/ca.crt
+      ELASTIC_SEC_PASSWORD: ${ELASTIC_SEC_PASSWORD:?Defina ELASTIC_SEC_PASSWORD no .env}
+      ELASTIC_API_USER: ${ELASTIC_API_USER:-svc_api}
+      ELASTIC_API_PASSWORD: ${ELASTIC_API_PASSWORD:?Defina ELASTIC_API_PASSWORD no .env}
+      ELASTIC_CONSUMER_USER: ${ELASTIC_CONSUMER_USER:-svc_consumer}
+      ELASTIC_CONSUMER_PASSWORD: ${ELASTIC_CONSUMER_PASSWORD:?Defina ELASTIC_CONSUMER_PASSWORD no .env}
+    entrypoint:
+      - /bin/bash
+      - -c
+      - "tr -d '\\r' < /usr/local/bin/bootstrap_security.sh | bash"
+    volumes:
+      - elasticsearch-sec-certs:/usr/share/elasticsearch/config/certs:ro
+      - ./security/elasticsearch/bootstrap_security.sh:/usr/local/bin/bootstrap_security.sh:ro
+      - ./docs/elasticsearch/indice-questoes.json:/usr/local/share/enade/indice-questoes.json:ro
+
+  python-producer-krb5:
+    build:
+      context: .
+      dockerfile: security/python-client/Dockerfile
+    image: enade-python-krb5:3.12
+    profiles: ["clients"]
+    depends_on:
+      kafka-krb5:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka-krb5:9094
+      KAFKA_SECURITY_PROTOCOL: SASL_SSL
+      KAFKA_SASL_MECHANISM: GSSAPI
+      KAFKA_SASL_KERBEROS_SERVICE_NAME: kafka
+      KAFKA_SSL_CAFILE: /etc/kafka/tls/ca.crt
+      KRB5CCNAME: /tmp/krb5cc_producer
+    volumes:
+      - .:/app:ro
+      - ./security/kerberos/krb5.conf:/etc/krb5.conf:ro
+      - ./security/kerberos/secrets/ca.crt:/etc/kafka/tls/ca.crt:ro
+      - kdc-keytab-producer:/var/krb5/keytab:ro
+
+  python-consumer-krb5:
+    build:
+      context: .
+      dockerfile: security/python-client/Dockerfile
+    image: enade-python-krb5:3.12
+    profiles: ["clients"]
+    depends_on:
+      kafka-krb5:
+        condition: service_healthy
+      elasticsearch-sec:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka-krb5:9094
+      KAFKA_SECURITY_PROTOCOL: SASL_SSL
+      KAFKA_SASL_MECHANISM: GSSAPI
+      KAFKA_SASL_KERBEROS_SERVICE_NAME: kafka
+      KAFKA_SSL_CAFILE: /etc/kafka/tls/ca.crt
+      ELASTICSEARCH_URL: https://elasticsearch-sec:9200
+      ELASTICSEARCH_CA_CERTS: /etc/es/tls/ca.crt
+      ELASTICSEARCH_VERIFY_CERTS: "true"
+      ELASTICSEARCH_USERNAME: ${ELASTIC_CONSUMER_USER:-svc_consumer}
+      ELASTICSEARCH_PASSWORD: ${ELASTIC_CONSUMER_PASSWORD:?Defina ELASTIC_CONSUMER_PASSWORD no .env}
+      KRB5CCNAME: /tmp/krb5cc_consumer
+    volumes:
+      - .:/app:ro
+      - ./security/kerberos/krb5.conf:/etc/krb5.conf:ro
+      - ./security/kerberos/secrets/ca.crt:/etc/kafka/tls/ca.crt:ro
+      - ./security/elasticsearch/secrets/ca.crt:/etc/es/tls/ca.crt:ro
+      - kdc-keytab-consumer:/var/krb5/keytab:ro
+
+  python-unauth-krb5:
+    build:
+      context: .
+      dockerfile: security/python-client/Dockerfile
+    image: enade-python-krb5:3.12
+    profiles: ["clients"]
+    depends_on:
+      kafka-krb5:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka-krb5:9094
+      KAFKA_SECURITY_PROTOCOL: SASL_SSL
+      KAFKA_SASL_MECHANISM: GSSAPI
+      KAFKA_SASL_KERBEROS_SERVICE_NAME: kafka
+      KAFKA_SSL_CAFILE: /etc/kafka/tls/ca.crt
+      KRB5CCNAME: /tmp/krb5cc_api
+    volumes:
+      - .:/app:ro
+      - ./security/kerberos/krb5.conf:/etc/krb5.conf:ro
+      - ./security/kerberos/secrets/ca.crt:/etc/kafka/tls/ca.crt:ro
+      - kdc-keytab-api:/var/krb5/keytab:ro
+
+volumes:
+  kafka-krb5-data:
+  kafka-krb5-tls:
+  elasticsearch-sec-data:
+  elasticsearch-sec-certs:
