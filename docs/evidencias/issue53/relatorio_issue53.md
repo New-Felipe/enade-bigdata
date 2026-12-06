@@ -29,7 +29,9 @@ A arquitetura integrada avaliada compõe-se de:
 
 ## 3. Ambiente Experimental
 
-Para preservar integralmente os serviços e volumes persistentes (`enade-openldap`, `enade-kdc`, `enade-kafka-krb5`, `enade-elasticsearch-sec`, `enade-redis`), os experimentos foram executados em uma **infraestrutura Docker 100% isolada** (`docker-compose.bench53.yml`, projeto `-p enade-bench53`, rede `bench53-net`, portas dedicadas em `127.0.0.1`).
+Para preservar integralmente os dados e volumes persistentes (`enade-kdc`, `enade-kafka-krb5`, `enade-elasticsearch-sec`, `enade-redis`), os serviços sob carga e falha controlada foram executados em uma **infraestrutura experimental isolada** (`docker-compose.bench53.yml`, projeto `-p enade-bench53`, rede `bench53-net`, portas dedicadas em `127.0.0.1`).
+
+> **Exceção explícita ao isolamento completo:** o servidor **OpenLDAP (`enade-openldap`, `ldaps://localhost:636`)** utilizado para o login inicial (`POST /api/auth/login` de `estudante1` e `professor1` para emissão de JWTs reais) foi o **container persistente já existente**, acessado exclusivamente em **modo somente leitura** (apenas 2 binds LDAPS por inicialização da API experimental, sem qualquer escrita, alteração de diretório ou modificação de certificados). Os demais serviços sob carga (`bench53-kafka`, `bench53-elasticsearch`, `bench53-redis` e o processo `uvicorn` em `127.0.0.1:18000`) foram 100% isolados e removidos após o término (`down -v`).
 
 | Atributo | Especificação medida (`config_experimento.json`) |
 |---|---|
@@ -53,13 +55,13 @@ Para preservar integralmente os serviços e volumes persistentes (`enade-openlda
 
 - **Dados canônicos:** gerados por `benchmarks/issue53/gerador_dados.py` a partir das fixtures oficiais (`questao-objetiva.json` e `questao-discursiva.json`), com `numero_questao >= 101` e validados individualmente pelo `Draft202012Validator` + `scripts/validar_modelo.py` (~85% objetivas, ~15% discursivas, ~5% anuladas, CE/FG).
 - **Cálculo de percentis:** interpolação linear NIST / Hyndman-Fan tipo R-7 (`benchmarks/issue53/estatisticas.py:calcular_percentil`), equivalente a `numpy.percentile(..., method="linear")`.
-- **Fórmulas:**
-  - `throughput = documentos_processados / duracao_em_segundos` (separando publicação, consumo+ES e ponta a ponta com `_refresh`).
-  - `hit_rate = hits / (hits + misses)` (respostas `BYPASS` nunca entram no denominador).
+- **Fórmulas e agregação:**
+  - `throughput = documentos_processados / duracao_em_segundos` por repetição (separando publicação, consumo+ES e ponta a ponta com `_refresh`). Na tabela consolidada (`throughput_consolidado.csv`), os valores médios correspondem à **média aritmética dos throughputs das 3 repetições** (`mean(tp_r1, tp_r2, tp_r3)`); para conferência, o cálculo alternativo `volume_total / tempo_total` difere em menos de `0,17%` (`11,10`, `36,15` e `66,90 docs/s` no E2E para 50, 200 e 500 docs).
+  - `hit_rate = hits / (hits + misses)` (respostas `BYPASS` nunca entram no denominador; quando `hits + misses == 0`, registra-se `0,0%` por convenção explícita).
   - `consumer_lag = sum(max(0, end_offset_p - committed_offset_p))` obtido diretamente via `KafkaConsumer.end_offsets()` e `KafkaAdminClient.list_group_offsets()`.
 - **Controle experimental:**
-  - Ingestão: 3 volumes (`50`, `200`, `500` docs) × `3` repetições independentes (tópicos, grupos e índice recriados por repetição).
-  - Latência HTTP: `20` requisições de aquecimento (excluídas da amostra) seguidas de `300` requisições medidas por cenário (`n = 300`, suficiente para interpretação estável de `p99`), comparando cache desabilitado vs. cache habilitado em instâncias dedicadas do `uvicorn` sobre exatamente o mesmo índice (`500` documentos).
+  - Ingestão: 3 volumes (`50`, `200`, `500` docs) × `3` repetições independentes (9 execuções completas, 2.250 documentos canônicos processados; tópicos, grupos e índice recriados por repetição).
+  - Latência HTTP: `13` cenários × (`20` requisições de aquecimento excluídas + `300` requisições medidas) = **`3.900` requisições HTTP medidas** em `latencia_amostras_brutas.csv` (além de `153` requisições adicionais nos 7 cenários dedicados de *hit rate* do Redis), comparando cache desabilitado vs. cache habilitado em instâncias dedicadas do `uvicorn` sobre exatamente o mesmo índice (`500` documentos).
 
 ---
 
@@ -88,7 +90,7 @@ Todos os 13 cenários completaram `300/300` requisições com **0 erros (`0.0%`)
 **Observações técnicas:**
 - Entre 50 e 500 documentos sem cache, a mediana (`p50`) permaneceu abaixo de 10 ms (inclusive caiu de `9,80 ms` para `8,06 ms` por efeito de aquecimento do JIT da JVM do Elasticsearch ao longo das execuções sequenciais — um comportamento típico de índices pequenos totalmente residentes em cache de página do SO).
 - Recuperação direta por ID (`4,84 ms` sem cache) foi mais rápida que busca textual com highlight (`8,06 ms`).
-- Sob concorrência `c=8`, a vazão subiu para `206,25 req/s` (sem cache) e `261,46 req/s` (com cache), mas a latência por requisição aumentou (`p50` de `33,07 ms` / `24,60 ms`, `p99` ~`76–79 ms`) devido à disputa pelo único processo `uvicorn` e pelo *threadpool* de rotas síncronas da FastAPI.
+- Sob concorrência `c=8`, o cache Redis reduziu a mediana `p50` (`33,074 ms → 24,598 ms`, `-25,63%`) e o `p95` (`62,389 ms → 56,392 ms`, `-9,61%`) e elevou a vazão (`206,25 → 261,46 req/s`), **porém NÃO melhorou a latência de cauda `p99`**, que oscilou de `76,607 ms` (sem cache) para `79,077 ms` (com cache, `+3,22%`). Isso evidencia que, sob contenção no único processo `uvicorn` e no *threadpool* de rotas síncronas da FastAPI (somado à abertura de conexões TCP locais no cliente concorrente), a cauda `p99` passa a ser dominada pelo escalonamento local do servidor HTTP, e não pelo tempo de consulta ao Elasticsearch.
 
 ---
 
@@ -128,7 +130,7 @@ Os dois cenários de *consumer lag* (`kafka_consumer_lag.csv`) mediram offsets r
 
 ## 8. Redis e Cache Hit Rate
 
-Em todos os 8 cenários medidos (`redis_cache_metricas.csv`), houve **100% de correspondência** entre os cabeçalhos HTTP `X-Cache` observados pelo cliente e os contadores internos expostos em `GET /api/metricas/cache` da mesma instância da API.
+A tabela a seguir consolida os **8 cenários registrados em `redis_cache_metricas.csv`**: os **7 primeiros** (`153` requisições ao todo) constituem a bateria dedicada de *hit rate*, invalidação explícita e expiração real de TTL (`2 s`), nos quais houve **100% de correspondência** entre os cabeçalhos HTTP `X-Cache` e os contadores internos de `GET /api/metricas/cache` na mesma instância da API; o **8º cenário (`cache_desabilitado_300x`)** referencia a bateria de controle sem cache (`busca_com_resultados_v500_sem_cache`, `300` requisições com `X-Cache: BYPASS`, `0` hits e `0` misses) para comparação direta.
 
 | Cenário | Req. | Hits | Misses | Bypass | Inval. | Hit Rate (%) | Lat. Média (ms) | Lat. p50 (ms) | Lat. p95 (ms) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -143,13 +145,13 @@ Em todos os 8 cenários medidos (`redis_cache_metricas.csv`), houve **100% de co
 
 **Comparação justa com vs. sem cache (500 documentos, 300 amostras + 20 aquecimento):**
 
-| Operação | p50 Sem Cache (ms) | p50 Com Cache (ms) | Variação p50 | p95 Sem Cache (ms) | p95 Com Cache (ms) | Variação p95 |
-|---|---:|---:|---:|---:|---:|---:|
-| Busca c/ resultados (`c=1`) | 8,063 | 3,855 | **-52,19%** | 8,907 | 4,520 | **-49,25%** |
-| Busca c/ filtros (`c=1`) | 6,276 | 4,217 | **-32,81%** | 7,050 | 4,959 | **-29,66%** |
-| Recuperação por ID (`c=1`) | 4,842 | 3,412 | **-29,53%** | 6,102 | 4,018 | **-34,15%** |
-| Estatísticas (`c=1`) | 6,430 | 3,194 | **-50,33%** | 7,725 | 3,755 | **-51,39%** |
-| Busca concorrente (`c=8`) | 33,074 | 24,598 | **-25,63%** | 62,389 | 56,392 | **-9,61%** |
+| Operação | p50 Sem Cache (ms) | p50 Com Cache (ms) | Variação p50 | p95 Sem Cache (ms) | p95 Com Cache (ms) | Variação p95 | p99 Sem Cache (ms) | p99 Com Cache (ms) | Variação p99 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Busca c/ resultados (`c=1`) | 8,063 | 3,855 | **-52,19%** | 8,907 | 4,520 | **-49,25%** | 9,982 | 5,538 | **-44,52%** |
+| Busca c/ filtros (`c=1`) | 6,276 | 4,217 | **-32,81%** | 7,050 | 4,959 | **-29,66%** | 7,473 | 5,443 | **-27,16%** |
+| Recuperação por ID (`c=1`) | 4,842 | 3,412 | **-29,53%** | 6,102 | 4,018 | **-34,15%** | 7,647 | 4,332 | **-43,35%** |
+| Estatísticas (`c=1`) | 6,430 | 3,194 | **-50,33%** | 7,725 | 3,755 | **-51,39%** | 8,723 | 4,506 | **-48,34%** |
+| Busca concorrente (`c=8`) | 33,074 | 24,598 | **-25,63%** | 62,389 | 56,392 | **-9,61%** | 76,607 | 79,077 | **+3,22%** *(sem melhora no p99)* |
 
 ![Hits vs Misses Redis](graficos/04_redis_hits_misses.png)
 
@@ -157,7 +159,7 @@ Em todos os 8 cenários medidos (`redis_cache_metricas.csv`), houve **100% de co
 
 ![Latência Com Cache vs Sem Cache](graficos/06_latencia_com_vs_sem_cache.png)
 
-**Observação honesta:** em consultas altamente distintas (`filtros_distintos_30x`, `0%` hit), o cache adiciona um pequeno custo extra de verificação de chave (`p50 = 9,44 ms` vs. `6,28 ms` sem cache). Já em consultas repetidas ou agregações (`/api/estatisticas`), o Redis reduziu a mediana de latência em **30% a 52%** e dobrou a vazão HTTP em `c=1`.
+**Observação honesta (Redis não é melhoria universal):** em consultas com `0%` de repetição (`filtros_distintos_30x`), a consulta prévia ao Redis acrescentou pequena sobrecarga (`p50 = 9,439 ms` vs. `6,276 ms` sem cache); além disso, na carga concorrente `c=8`, o cache reduziu `p50` (`-25,63%`) e `p95` (`-9,61%`), mas **não reduziu o `p99`** (`76,607 ms → 79,077 ms`, `+3,22%`). Em consultas repetidas sequenciais (`c=1`) e agregações (`/api/estatisticas`), o Redis reduziu consistentemente `p50`, `p95` e `p99` entre **27% e 52%**.
 
 ---
 
@@ -170,7 +172,8 @@ O experimento controlado (`resiliencia_resumo.csv` e `resiliencia_timeline.csv`)
 | Instante da interrupção abrupta (`kill`) do consumidor experimental | `4,912 s` (com `35` msgs confirmadas/indexadas) |
 | Duração da indisponibilidade do consumidor | `4,224 s` |
 | Lag máximo acumulado durante indisponibilidade | `175` mensagens (`210` produzidas − `35` confirmadas) |
-| Tempo total de recuperação após reinício (incl. expiração `session_timeout_ms=10s` + drenagem) | `12,991 s` (drenagem efetiva dos 175 itens em ~`2,7 s` após rebalanceamento) |
+| Tempo até `lag = 0` após reinício do consumidor (`17,283 s − 9,136 s`) | **`8,147 s`** (inclui ~`5,4 s` de expiração de sessão/rebalanceamento Kafka `session_timeout_ms=10s` + ~`2,7 s` de drenagem efetiva dos 175 registros) |
+| Tempo total até encerramento do worker de recuperação (inclui `idle_timeout_ms=5000`) | `12,991 s` (`resiliencia_resumo.csv`) |
 | Documentos válidos indexados após recuperação (Fase 1 + 2) | `200 / 200` (**0 perdas**) |
 | Mensagens inválidas encaminhadas à DLQ (5 JSON quebrado + 5 schema inválido) | `10 / 10` (**100%**) |
 | Reprocessamento (replay) de 50 documentos já indexados | Offsets `210 → 260`, contagem no ES permaneceu **`200`** (**0 duplicações**) |
@@ -195,6 +198,7 @@ O experimento controlado (`resiliencia_resumo.csv` e `resiliencia_timeline.csv`)
 ## 11. Limitações do Experimento
 
 - **Ambiente local em máquina única:** todos os containers e clientes executaram no mesmo host Windows 11 (12 CPUs, 31,77 GB RAM), compartilhando disco e pilha TCP loopback; os números **não devem ser extrapolados diretamente para clusters distribuídos em produção**.
+- **Exceção de isolamento no OpenLDAP:** o login LDAPS utilizou o container persistente `enade-openldap` em modo estritamente somente leitura (2 logins por inicialização da API); nenhum dado do diretório ou certificado foi modificado.
 - **Pilha experimental Kafka/ES sem TLS/GSSAPI:** a sobrecarga criptográfica de `SASL_SSL`/Kerberos e HTTPS TLS da pilha segura (`docker-compose.security.yml`) não foi medida nesta bateria isolada, enquanto a autenticação JWT/RBAC e o login OpenLDAP LDAPS da FastAPI estiveram 100% ativos.
 - **Volume máximo de 500 documentos:** adequado ao porte acadêmico do acervo ENADE (provas de 40 questões/edição), mas insuficiente para avaliar comportamento de índice multi-gigabyte em disco no Elasticsearch.
 - **Métricas de cache em memória por instância da API:** `GET /api/metricas/cache` contabiliza hits/misses por processo FastAPI; o experimento garantiu coleta na mesma instância em cada cenário.

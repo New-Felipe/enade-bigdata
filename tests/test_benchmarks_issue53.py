@@ -230,6 +230,20 @@ class TestIntegridadeEvidenciasVersionadas(unittest.TestCase):
                 self.assertAlmostEqual(ratio, float(row["hit_rate_ratio"]), places=5)
                 self.assertAlmostEqual(pct, float(row["hit_rate_pct"]), places=2)
 
+        # 2b. Confirma consistência entre throughput_bruto.csv e throughput_consolidado.csv
+        with (pasta / "throughput_bruto.csv").open(encoding="utf-8") as f:
+            tb = list(csv.DictReader(f))
+        with (pasta / "throughput_consolidado.csv").open(encoding="utf-8") as f:
+            tc = list(csv.DictReader(f))
+        self.assertEqual(len(tb), 9)
+        self.assertEqual(len(tc), 3)
+        for row in tc:
+            vol = int(row["volume"])
+            sub = [x for x in tb if int(x["volume"]) == vol]
+            self.assertEqual(len(sub), 3)
+            media_e2e = sum(float(x["throughput_e2e_docs_s"]) for x in sub) / len(sub)
+            self.assertAlmostEqual(media_e2e, float(row["throughput_e2e_medio_docs_s"]), places=2)
+
         # 3. Confirma existência física dos 7 gráficos PNG
         for rel in resumo["graficos"]:
             caminho_g = pasta / Path(rel.replace("\\", "/"))
