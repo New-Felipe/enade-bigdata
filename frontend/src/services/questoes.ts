@@ -10,17 +10,10 @@ export interface FiltrosBusca {
   pagina?: number
 }
 
-export interface FiltrosBusca {
-  ano?: number
-  curso?: string
-  tipo_questao?: 'objetiva' | 'discursiva'
-  limite?: number
-  pagina?: number
-}
-
 export async function buscarQuestoes(
   termo: string,
   filtros: FiltrosBusca = {},
+  token?: string,
 ): Promise<RespostaBuscaQuestoes> {
   const termoNormalizado = termo.trim()
 
@@ -62,6 +55,11 @@ export async function buscarQuestoes(
 
   const resposta = await fetch(
     `/api/questoes?${parametros.toString()}`,
+    {
+      headers: token
+        ? { Authorization: `Bearer ${token}` }
+        : {},
+    },
   )
 
   if (!resposta.ok) {
@@ -80,9 +78,15 @@ export async function buscarQuestoes(
 
 export async function obterQuestaoPorId(
   id: string,
+  token?: string,
 ): Promise<Questao> {
   const resposta = await fetch(
     `/api/questoes/${encodeURIComponent(id)}`,
+    {
+      headers: token
+        ? { Authorization: `Bearer ${token}` }
+        : {},
+    },
   )
 
   if (!resposta.ok) {

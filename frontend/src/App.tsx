@@ -1,13 +1,19 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import {
   buscarQuestoes,
   obterQuestaoPorId,
   obterUrlImagemQuestao,
 } from './services/questoes'
 import type { Questao, RespostaBuscaQuestoes } from './types/questao'
+import { realizarLogin, type RespostaLogin } from './services/auth'
 import './App.css'
 
 function App() {
+  const [usuarioLogin, setUsuarioLogin] = useState('')
+  const [senhaLogin, setSenhaLogin] = useState('')
+  const [sessao, setSessao] = useState<RespostaLogin | null>(null)
+  const [carregandoLogin, setCarregandoLogin] = useState(false)
+  const [erroLogin, setErroLogin] = useState<string | null>(null)
   const [termo, setTermo] = useState('')
   const [ano, setAno] = useState('')
   const [area, setArea] = useState('')
@@ -17,7 +23,43 @@ function App() {
     '' | 'objetiva' | 'discursiva'
   >('')
   const [limite, setLimite] = useState(10)
-  const [questoesSelecionadas, setQuestoesSelecionadas] = useState<Questao[]>([])
+  const [questoesSelecionadas, setQuestoesSelecionadas] = useState<Questao[]>(
+    () => {
+      try {
+        const dadosSalvos = localStorage.getItem('enade-questoes-selecionadas')
+
+        if (!dadosSalvos) {
+          return []
+        }
+
+        const questoes = JSON.parse(dadosSalvos)
+
+        if (!Array.isArray(questoes)) {
+          return []
+        }
+
+        return questoes.filter(
+          (questao): questao is Questao =>
+            questao !== null &&
+            typeof questao === 'object' &&
+            typeof questao.id === 'string' &&
+            typeof questao.enunciado === 'string',
+        )
+      } catch {
+        return []
+      }
+    },
+  )
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        'enade-questoes-selecionadas',
+        JSON.stringify(questoesSelecionadas),
+      )
+    } catch (error) {
+      console.error('Não foi possível salvar a lista de questões.', error)
+    }
+  }, [questoesSelecionadas])
   const [resultado, setResultado] = useState<RespostaBuscaQuestoes | null>(null)
   const [carregando, setCarregando] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
@@ -27,6 +69,34 @@ function App() {
   id: string
   mensagem: string
   } | null>(null)
+
+  async function handleLogin(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+
+    if (!usuarioLogin.trim() || !senhaLogin) {
+      setErroLogin('Informe o usuário e a senha.')
+      return
+    }
+
+    setCarregandoLogin(true)
+    setErroLogin(null)
+
+    try {
+      const dados = await realizarLogin(usuarioLogin.trim(), senhaLogin)
+
+      setSessao(dados)
+      setSenhaLogin('')
+    } catch (error) {
+      setSessao(null)
+      setErroLogin(
+        error instanceof Error
+          ? error.message
+          : 'Ocorreu um erro inesperado ao realizar o login.',
+      )
+    } finally {
+      setCarregandoLogin(false)
+    }
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -46,7 +116,7 @@ function App() {
         tipo_conteudo: tipoConteudo || undefined,
         limite,
         pagina: 1,
-      })
+      }, sessao?.access_token)
       setResultado(dados)
     } catch (error) {
       setErro(
@@ -79,7 +149,7 @@ function App() {
         tipo_conteudo: resultado.filtros.tipo_conteudo ?? undefined,
         limite: resultado.limite,
         pagina: novaPagina,
-      })
+      }, sessao?.access_token)
 
       setResultado(dados)
       setQuestaoDetalhada(null)
@@ -101,7 +171,7 @@ function App() {
     setQuestaoDetalhada(null)
 
     try {
-      const questao = await obterQuestaoPorId(id)
+      const questao = await obterQuestaoPorId(id, sessao?.access_token)
       setQuestaoDetalhada(questao)
     } catch (error) {
       setErroDetalhes({
@@ -166,6 +236,51 @@ function App() {
         <h1>ENADE Big Data</h1>
         <p>Plataforma de pesquisa e organização de questões do ENADE.</p>
       </header>
+
+      <section aria-labelledby="titulo-login">
+        <h2 id="titulo-login">Autenticação</h2>
+
+        {sessao ? (
+          <div>
+            <p>
+              Conectado como <strong>{sessao.username}</strong>
+            </p>
+            <p>Perfil: {sessao.perfis.join(', ')}</p>
+
+            <button type="button" onClick={() => setSessao(null)}>
+              Sair
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={handleLogin}>
+            <label htmlFor="usuario-login">Usuário</label>
+            <input
+              id="usuario-login"
+              type="text"
+              autoComplete="username"
+              value={usuarioLogin}
+              onChange={(event) => setUsuarioLogin(event.target.value)}
+              required
+            />
+
+            <label htmlFor="senha-login">Senha</label>
+            <input
+              id="senha-login"
+              type="password"
+              autoComplete="current-password"
+              value={senhaLogin}
+              onChange={(event) => setSenhaLogin(event.target.value)}
+              required
+            />
+
+            <button type="submit" disabled={carregandoLogin}>
+              {carregandoLogin ? 'Entrando...' : 'Entrar'}
+            </button>
+
+            {erroLogin && <p role="alert">{erroLogin}</p>}
+          </form>
+        )}
+      </section>
 
       <section aria-labelledby="titulo-busca">
         <h2 id="titulo-busca">Pesquisar questões</h2>
