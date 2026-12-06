@@ -203,6 +203,8 @@ def healthcheck() -> HealthResponse:
     },
 )
 def listar_questoes(
+    request: Request,
+    response: Response,
     termo: Annotated[
         TextoObrigatorio,
         Query(
@@ -270,6 +272,26 @@ def listar_questoes(
         exigir_perfis("estudante", "professor")
     ),
 ) -> BuscaQuestoesResponse:
+    cache = getattr(request.app.state, "cache_consultas", None)
+    chave_cache = None
+    status_cache = "BYPASS"
+    if cache is not None:
+        dados_cache, status_cache, chave_cache = cache.obter_busca(
+            termo=termo,
+            ano=ano,
+            curso=curso,
+            tipo_questao=tipo_questao,
+            limite=limite,
+        )
+        if status_cache == "HIT" and dados_cache is not None:
+            try:
+                resposta_cache = BuscaQuestoesResponse.model_validate(dados_cache)
+                response.headers["X-Cache"] = "HIT"
+                return resposta_cache
+            except ValidationError:
+                logger.warning("Payload em cache de busca inválido; executando fallback ao Elasticsearch.")
+                status_cache = "MISS"
+
     try:
         resposta = buscar_questoes(
             cliente,
@@ -288,7 +310,7 @@ def listar_questoes(
     hits_lista = resposta.get("hits", {}).get("hits", [])
     resultados = [_converter_hit_para_item(hit) for hit in hits_lista]
 
-    return BuscaQuestoesResponse(
+    resultado = BuscaQuestoesResponse(
         total=_extrair_total_hits(resposta),
         quantidade=len(resultados),
         limite=limite,
@@ -303,6 +325,10 @@ def listar_questoes(
         ),
         resultados=resultados,
     )
+    if cache is not None and status_cache == "MISS":
+        cache.armazenar_busca(chave_cache, resultado.model_dump(mode="json"))
+    response.headers["X-Cache"] = status_cache
+    return resultado
 
 
 @router.get(
@@ -375,6 +401,8 @@ def listar_questoes(
     },
 )
 def obter_questao_por_id(
+    request: Request,
+    response: Response,
     questao_id: Annotated[
         str,
         PathParam(
@@ -393,6 +421,20 @@ def obter_questao_por_id(
         exigir_perfis("estudante", "professor")
     ),
 ) -> QuestaoSchema:
+    cache = getattr(request.app.state, "cache_consultas", None)
+    chave_cache = None
+    status_cache = "BYPASS"
+    if cache is not None:
+        dados_cache, status_cache, chave_cache = cache.obter_questao(questao_id)
+        if status_cache == "HIT" and dados_cache is not None:
+            try:
+                questao_cache = QuestaoSchema.model_validate(dados_cache)
+                response.headers["X-Cache"] = "HIT"
+                return questao_cache
+            except ValidationError:
+                logger.warning("Payload em cache de questão inválido; executando fallback ao Elasticsearch.")
+                status_cache = "MISS"
+
     try:
         resposta = cliente.get(index=INDICE_QUESTOES, id=questao_id)
     except NotFoundError as erro:
@@ -413,7 +455,11 @@ def obter_questao_por_id(
 
     source = dict(resposta["_source"])
     source.setdefault("id", resposta.get("_id", questao_id))
-    return QuestaoSchema.model_validate(source)
+    resultado = QuestaoSchema.model_validate(source)
+    if cache is not None and status_cache == "MISS":
+        cache.armazenar_questao(chave_cache, resultado.model_dump(mode="json"))
+    response.headers["X-Cache"] = status_cache
+    return resultado
 
 
 @router.get(
@@ -543,9 +589,27 @@ def obter_imagem_questao(
     },
 )
 def obter_estatisticas(
+    request: Request,
+    response: Response,
     cliente: Any = Depends(obter_cliente_elasticsearch),
     _usuario: UsuarioAutenticado = Depends(exigir_perfis("professor")),
 ) -> EstatisticasResponse:
+    cache = getattr(request.app.state, "cache_consultas", None)
+    chave_cache = None
+    status_cache = "BYPASS"
+    if cache is not None:
+        dados_cache, status_cache, chave_cache = cache.obter_estatisticas(
+            escopo_perfil="professor"
+        )
+        if status_cache == "HIT" and dados_cache is not None:
+            try:
+                est_cache = EstatisticasResponse.model_validate(dados_cache)
+                response.headers["X-Cache"] = "HIT"
+                return est_cache
+            except ValidationError:
+                logger.warning("Payload em cache de estatísticas inválido; executando fallback ao Elasticsearch.")
+                status_cache = "MISS"
+
     try:
         resposta = agregar_questoes(cliente)
     except (TransportError, ApiError) as erro:
@@ -582,9 +646,13 @@ def obter_estatisticas(
     else:
         total_questoes = sum(item.quantidade for item in por_ano)
 
-    return EstatisticasResponse(
+    resultado = EstatisticasResponse(
         total_questoes=total_questoes,
         por_ano=por_ano,
         por_curso=por_curso,
         por_tipo=por_tipo,
     )
+    if cache is not None and status_cache == "MISS":
+        cache.armazenar_estatisticas(chave_cache, resultado.model_dump(mode="json"))
+    response.headers["X-Cache"] = status_cache
+    return resultado

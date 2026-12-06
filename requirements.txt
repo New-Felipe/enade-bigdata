@@ -6,3 +6,5 @@ uvicorn==0.54.0
 httpx==0.28.1
 ldap3==2.9.1
 PyJWT==2.10.1
+redis==8.2.0
+fpdf2==2.9.0
