@@ -40,7 +40,67 @@ services:
     volumes:
       - redis-data:/data
 
+  openldap:
+    build:
+      context: ./security/ldap
+      dockerfile: Dockerfile
+    image: enade-openldap:bookworm-2.5
+    container_name: enade-openldap
+    ports:
+      - "127.0.0.1:389:389"
+      - "127.0.0.1:636:636"
+    environment:
+      LDAP_DOMAIN: ${LDAP_DOMAIN:-enade.local}
+      LDAP_BASE_DN: ${LDAP_BASE_DN:-dc=enade,dc=local}
+      LDAP_ORG: ${LDAP_ORG:-ENADE Big Data}
+      LDAP_ADMIN_PASSWORD: ${LDAP_ADMIN_PASSWORD:?Defina LDAP_ADMIN_PASSWORD no .env}
+      LDAP_BIND_USER: ${LDAP_BIND_USER:-svc-api}
+      LDAP_BIND_PASSWORD: ${LDAP_BIND_PASSWORD:?Defina LDAP_BIND_PASSWORD no .env}
+      LDAP_REQUIRE_TLS: ${LDAP_REQUIRE_TLS:-true}
+      LDAP_TEST_ESTUDANTE_UID: ${LDAP_TEST_ESTUDANTE_UID:-estudante1}
+      LDAP_TEST_ESTUDANTE_PASSWORD: ${LDAP_TEST_ESTUDANTE_PASSWORD:-}
+      LDAP_TEST_PROFESSOR_UID: ${LDAP_TEST_PROFESSOR_UID:-professor1}
+      LDAP_TEST_PROFESSOR_PASSWORD: ${LDAP_TEST_PROFESSOR_PASSWORD:-}
+    volumes:
+      - openldap-data:/var/lib/ldap
+      - openldap-config:/etc/ldap/slapd.d
+      - openldap-certs:/etc/ldap/certs
+      - ./security/ldap/secrets:/etc/ldap/public
+
+  kdc:
+    build:
+      context: ./security/kerberos
+      dockerfile: Dockerfile
+    image: enade-kdc:bookworm-mit
+    container_name: enade-kdc
+    hostname: kdc
+    ports:
+      - "127.0.0.1:88:88/tcp"
+      - "127.0.0.1:88:88/udp"
+    environment:
+      KRB5_REALM: ${KRB5_REALM:-ENADE.LOCAL}
+      KRB5_MASTER_KEY: ${KRB5_MASTER_KEY:?Defina KRB5_MASTER_KEY no .env}
+      KRB5_ADMIN_PASSWORD: ${KRB5_ADMIN_PASSWORD:?Defina KRB5_ADMIN_PASSWORD no .env}
+      KRB5_TEST_USER: ${KRB5_TEST_USER:-teste_krb}
+      KRB5_TEST_USER_PASSWORD: ${KRB5_TEST_USER_PASSWORD:-}
+    volumes:
+      - kdc-data:/var/lib/krb5kdc
+      - kdc-keytabs:/var/krb5/keytabs
+      - kdc-keytab-kafka:/var/krb5/isolated/kafka
+      - kdc-keytab-producer:/var/krb5/isolated/producer
+      - kdc-keytab-consumer:/var/krb5/isolated/consumer
+      - kdc-keytab-api:/var/krb5/isolated/api
+
 volumes:
   kafka-data:
   elasticsearch-data:
   redis-data:
+  openldap-data:
+  openldap-config:
+  openldap-certs:
+  kdc-data:
+  kdc-keytabs:
+  kdc-keytab-kafka:
+  kdc-keytab-producer:
+  kdc-keytab-consumer:
+  kdc-keytab-api:
