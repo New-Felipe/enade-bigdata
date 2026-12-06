@@ -208,3 +208,58 @@ test('gera URLs de imagens e rejeita caminhos inválidos', () => {
     )
   }
 })
+
+
+test('envia a segunda página preservando os filtros da pesquisa', async () => {
+  let urlConsultada = ''
+
+  const fetchMock = mock.method(
+    globalThis,
+    'fetch',
+    async (url) => {
+      urlConsultada = String(url)
+
+      return new Response(
+        JSON.stringify({
+          total: 25,
+          quantidade: 10,
+          limite: 10,
+          pagina: 2,
+          termo: 'banco',
+          filtros: {
+            ano: 2023,
+            curso: 'Sistemas de Informação',
+            tipo_questao: 'objetiva',
+          },
+          resultados: [],
+        }),
+        { status: 200 },
+      )
+    },
+  )
+
+  try {
+    const resultado = await buscarQuestoes('banco', {
+      ano: 2023,
+      curso: 'Sistemas de Informação',
+      tipo_questao: 'objetiva',
+      limite: 10,
+      pagina: 2,
+    })
+
+    const url = new URL(urlConsultada, 'http://localhost')
+
+    assert.equal(url.searchParams.get('termo'), 'banco')
+    assert.equal(url.searchParams.get('ano'), '2023')
+    assert.equal(url.searchParams.get('curso'), 'Sistemas de Informação')
+    assert.equal(url.searchParams.get('tipo_questao'), 'objetiva')
+    assert.equal(url.searchParams.get('limite'), '10')
+    assert.equal(url.searchParams.get('pagina'), '2')
+
+    assert.equal(resultado.pagina, 2)
+    assert.equal(resultado.total, 25)
+    assert.equal(fetchMock.mock.callCount(), 1)
+  } finally {
+    fetchMock.mock.restore()
+  }
+})

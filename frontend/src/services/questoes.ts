@@ -7,6 +7,14 @@ export interface FiltrosBusca {
   limite?: number
 }
 
+export interface FiltrosBusca {
+  ano?: number
+  curso?: string
+  tipo_questao?: 'objetiva' | 'discursiva'
+  limite?: number
+  pagina?: number
+}
+
 export async function buscarQuestoes(
   termo: string,
   filtros: FiltrosBusca = {},
@@ -35,6 +43,10 @@ export async function buscarQuestoes(
 
   if (filtros.limite !== undefined) {
     parametros.set('limite', String(filtros.limite))
+  }
+
+  if (filtros.pagina !== undefined) {
+  parametros.set('pagina', String(filtros.pagina))
   }
 
   const resposta = await fetch(

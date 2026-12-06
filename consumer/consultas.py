@@ -8,6 +8,7 @@ def buscar_questoes(
     ano=None,
     curso=None,
     tipo_questao=None,
+    deslocamento=0,
 ):
     filtros = []
 
@@ -43,6 +44,7 @@ def buscar_questoes(
             }
         },
         size=tamanho,
+        from_=deslocamento,
     )
 
 

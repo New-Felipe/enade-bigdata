@@ -37,11 +37,12 @@ export interface RespostaBuscaQuestoes {
   total: number
   quantidade: number
   limite: number
+  pagina: number
   termo: string
   filtros: {
     ano: number | null
     curso: string | null
-    tipo_questao: string | null
+    tipo_questao: 'objetiva' | 'discursiva' | null
   }
   resultados: ResultadoQuestao[]
 }

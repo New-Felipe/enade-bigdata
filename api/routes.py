@@ -218,6 +218,15 @@ def listar_questoes(
             examples=[10],
         ),
     ] = 10,
+        pagina: Annotated[
+        int,
+        Query(
+            ge=1,
+            le=200,
+            description="Página dos resultados (começa em 1).",
+            examples=[1],
+        ),
+    ] = 1,
     cliente: Any = Depends(obter_cliente_elasticsearch),
 ) -> BuscaQuestoesResponse:
     try:
@@ -228,6 +237,7 @@ def listar_questoes(
             ano=ano,
             curso=curso,
             tipo_questao=tipo_questao,
+            deslocamento=(pagina - 1) * limite,
         )
     except (TransportError, ApiError) as erro:
         raise _tratar_erro_elasticsearch("busca de questões", erro) from erro
@@ -239,6 +249,7 @@ def listar_questoes(
         total=_extrair_total_hits(resposta),
         quantidade=len(resultados),
         limite=limite,
+        pagina=pagina,
         termo=termo,
         filtros=FiltrosBuscaResponse(
             ano=ano,

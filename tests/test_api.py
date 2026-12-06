@@ -245,6 +245,7 @@ class TestAPIEnade(unittest.TestCase):
             query={"match": {"enunciado": "bancos"}},
             highlight={"fields": {"enunciado": {}}},
             size=10,
+            from_=0,
         )
 
     def test_buscar_questoes_sem_resultados(self):
@@ -282,6 +283,7 @@ class TestAPIEnade(unittest.TestCase):
             },
             highlight={"fields": {"enunciado": {}}},
             size=10,
+            from_=0,
         )
 
     def test_buscar_questoes_filtro_curso(self):
@@ -308,6 +310,7 @@ class TestAPIEnade(unittest.TestCase):
             },
             highlight={"fields": {"enunciado": {}}},
             size=10,
+            from_=0,
         )
 
     def test_buscar_questoes_filtro_tipo(self):
@@ -334,6 +337,7 @@ class TestAPIEnade(unittest.TestCase):
             },
             highlight={"fields": {"enunciado": {}}},
             size=10,
+            from_=0,
         )
 
     def test_buscar_questoes_filtros_combinados_e_limites_extremos(self):
@@ -380,6 +384,7 @@ class TestAPIEnade(unittest.TestCase):
                 },
                 highlight={"fields": {"enunciado": {}}},
                 size=limite_testado,
+                from_=0,
             )
 
     def test_buscar_questoes_rejeita_entradas_invalidas_com_422(self):
@@ -402,6 +407,36 @@ class TestAPIEnade(unittest.TestCase):
                 self.assertEqual(resposta.status_code, 422)
 
         self.cliente_es.search.assert_not_called()
+
+
+    def test_buscar_questoes_segunda_pagina(self):
+        """Verifica o deslocamento enviado para a segunda página."""
+        self.cliente_es.search.return_value = {
+            "hits": {
+                "total": {"value": 25},
+                "hits": [],
+            }
+        }
+
+        resposta = self.client.get(
+            "/api/questoes",
+            params={
+                "termo": "banco",
+                "pagina": 2,
+                "limite": 10,
+            },
+        )
+
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual(resposta.json()["total"], 25)
+        self.assertEqual(resposta.json()["limite"], 10)
+        self.assertEqual(resposta.json()["pagina"], 2)
+        self.cliente_es.search.assert_called_once()
+        self.assertEqual(
+            self.cliente_es.search.call_args.kwargs["from_"],
+            10,
+        )
+
 
     # ------------------------------------------------------------------
     # Questão individual (GET /api/questoes/{questao_id})

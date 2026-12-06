@@ -41,6 +41,7 @@ function App() {
         curso: curso.trim() || undefined,
         tipo_questao: tipoQuestao || undefined,
         limite,
+        pagina: 1,
       })
       setResultado(dados)
     } catch (error) {
@@ -48,6 +49,40 @@ function App() {
         error instanceof Error
           ? error.message
           : 'Ocorreu um erro inesperado.',
+      )
+    } finally {
+      setCarregando(false)
+    }
+  }
+
+
+  async function mudarPagina(novaPagina: number) {
+    if (!resultado || carregando || novaPagina < 1) return
+
+    const totalPaginas = Math.ceil(resultado.total / resultado.limite)
+
+    if (novaPagina > totalPaginas) return
+
+    setCarregando(true)
+    setErro(null)
+
+    try {
+      const dados = await buscarQuestoes(resultado.termo, {
+        ano: resultado.filtros.ano ?? undefined,
+        curso: resultado.filtros.curso ?? undefined,
+        tipo_questao: resultado.filtros.tipo_questao ?? undefined,
+        limite: resultado.limite,
+        pagina: novaPagina,
+      })
+
+      setResultado(dados)
+      setQuestaoDetalhada(null)
+      setErroDetalhes(null)
+    } catch (error) {
+      setErro(
+        error instanceof Error
+          ? error.message
+          : 'Não foi possível carregar a página solicitada.',
       )
     } finally {
       setCarregando(false)
@@ -352,8 +387,38 @@ function App() {
                         <p role="alert">{erroDetalhes.mensagem}</p>
                       )}
                 </article>
+
               ))}
             </div>
+          )}
+
+          {resultado.total > 0 && (
+            <nav className="paginacao" aria-label="Paginação dos resultados">
+              <button
+                type="button"
+                disabled={carregando || resultado.pagina <= 1}
+                onClick={() => void mudarPagina(resultado.pagina - 1)}
+              >
+                Anterior
+              </button>
+
+              <span>
+                Página {resultado.pagina} de{' '}
+                {Math.ceil(resultado.total / resultado.limite)}
+              </span>
+
+              <button
+                type="button"
+                disabled={
+                  carregando ||
+                  resultado.pagina >=
+                    Math.ceil(resultado.total / resultado.limite)
+                }
+                onClick={() => void mudarPagina(resultado.pagina + 1)}
+              >
+                Próxima
+              </button>
+            </nav>
           )}
         </section>
       )}
