@@ -66,11 +66,18 @@ A integração inicial com o Elasticsearch (indexação, busca por enunciado, fi
 │   │   ├── routes.py
 │   │   └── tokens.py
 │   ├── __init__.py
+│   ├── cache.py
+│   ├── complemento_routes.py
 │   ├── config.py
 │   ├── elasticsearch_client.py
+│   ├── exportacao.py
 │   ├── main.py
+│   ├── redis_client.py
 │   ├── routes.py
-│   └── schemas.py
+│   ├── schemas.py
+│   └── sessoes.py
+├── benchmarks/
+│   └── issue53/
 ├── consumer/
 │   ├── consultas.py
 │   ├── consumir_questoes.py
@@ -84,6 +91,13 @@ A integração inicial com o Elasticsearch (indexação, busca por enunciado, fi
 ├── docs/
 │   ├── elasticsearch/
 │   │   └── indice-questoes.json
+│   ├── entrega_final/
+│   │   ├── arquitetura_e_integracao.md
+│   │   ├── matriz_requisitos_issue54.md
+│   │   └── roteiro_demonstracao_backend.md
+│   ├── evidencias/
+│   │   ├── issue53/
+│   │   └── validacao_documental_issue47.csv
 │   ├── exemplos/
 │   ├── schemas/
 │   └── modelo-questao.md
@@ -93,11 +107,15 @@ A integração inicial com o Elasticsearch (indexação, busca por enunciado, fi
 │   │   └── objetiva_01.json
 │   ├── extractor.py
 │   ├── gerador_json.py
+│   ├── gerar_canonicos.py
+│   ├── gerar_canonicos_2017.py
 │   ├── gerar_questoes.py
+│   ├── gerar_questoes_2017.py
 │   ├── requirements.txt
 │   └── segmenter.py
-├── frontend/
+├── frontend/                   # Em desenvolvimento na Issue #52 (PR #60)
 ├── producer/
+│   ├── publicar_lote_canonico.py
 │   └── publicar_questao.py
 ├── scripts/
 │   └── validar_modelo.py
@@ -123,14 +141,18 @@ A integração inicial com o Elasticsearch (indexação, busca por enunciado, fi
 ├── tests/
 │   ├── test_api.py
 │   ├── test_auth_rbac.py
+│   ├── test_benchmarks_issue53.py
 │   ├── test_consultas_elasticsearch.py
 │   ├── test_consumer_kafka.py
 │   ├── test_integracao_ldap_real.py
+│   ├── test_integracao_pipeline_issue54.py
 │   ├── test_mapping_elasticsearch.py
+│   ├── test_redis_sessoes_exportacao.py
 │   ├── test_segmenter.py
 │   └── test_seguranca_servicos.py
 ├── .env.example
 ├── .gitignore
+├── docker-compose.bench53.yml
 ├── docker-compose.security.yml
 ├── docker-compose.yml
 ├── requirements.txt
@@ -155,7 +177,7 @@ A integração inicial com o Elasticsearch (indexação, busca por enunciado, fi
 - Exclusão de páginas de rascunho e do questionário de percepção da prova.
 - Suíte automatizada de testes de regressão.
 
-Os documentos gerados nesta etapa são intermediários e ainda não substituem a compatibilização com o Schema canônico da Issue #1.
+Os documentos gerados diretamente pela segmentação (Issue #3) são intermediários; a conversão para o Schema canônico, associação de gabarito e recuperação de imagens foram implementadas na Issue #47 (`extractor/gerar_canonicos.py` e `extractor/gerar_canonicos_2017.py`).
 
 ### Mensageria com Apache Kafka — Issue #48
 
@@ -676,7 +698,7 @@ Cenários cobertos:
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-**Resultado consolidado da suíte offline (`tests/`):** `282 passed, 23 skipped, 195 subtests passed` (os `23` skips correspondem exclusivamente a testes condicionais de PDFs locais/Tesseract e serviços ao vivo com `RUN_LIVE_SECURITY_TESTS=1` ou `RUN_LIVE_REDIS_TESTS=1`).
+**Resultado consolidado da suíte offline (`tests/`):** `287 passed, 23 skipped, 195 subtests passed` (os `23` skips correspondem exclusivamente a testes condicionais de PDFs locais/Tesseract e serviços ao vivo com `RUN_LIVE_SECURITY_TESTS=1` ou `RUN_LIVE_REDIS_TESTS=1`).
 
 Com a pilha de segurança ativa (`enade-openldap` e `enade-elasticsearch-sec`):
 

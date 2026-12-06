@@ -130,11 +130,11 @@ Invoke-RestMethod "http://127.0.0.1:8000/api/questoes/enade-sistemas-de-informac
 Invoke-RestMethod "http://127.0.0.1:8000/api/estatisticas" -Headers $hdrProf
 Invoke-RestMethod "http://127.0.0.1:8000/api/metricas/cache" -Headers $hdrProf
 
-# 6. Sessão persistente, lista e exportação PDF com imagens reais
+# 6. Sessão persistente, lista e exportação PDF com imagens reais (gravando em $env:TEMP para manter o repositório limpo)
 $sess = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/sessoes" -Headers $hdrEst
 Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/lista/questoes" -Headers $hdrEst -ContentType "application/json" -Body (@{ questao_id = "enade-sistemas-de-informacao-2021-ce-obj-q09"; session_id = $sess.session_id } | ConvertTo-Json)
-Invoke-WebRequest -Uri "http://127.0.0.1:8000/api/lista/exportar/pdf?session_id=$($sess.session_id)" -Headers $hdrEst -OutFile "demo_estudante.pdf"
-Invoke-WebRequest -Method Post -Uri "http://127.0.0.1:8000/api/exportar/pdf" -Headers $hdrProf -ContentType "application/json" -Body '{"questao_ids":["enade-sistemas-de-informacao-2021-ce-obj-q09","enade-sistemas-de-informacao-2021-ce-obj-q33"],"incluir_gabarito":true}' -OutFile "demo_professor.pdf"
+Invoke-WebRequest -Uri "http://127.0.0.1:8000/api/lista/exportar/pdf?session_id=$($sess.session_id)" -Headers $hdrEst -OutFile "$env:TEMP\demo_estudante.pdf"
+Invoke-WebRequest -Method Post -Uri "http://127.0.0.1:8000/api/exportar/pdf" -Headers $hdrProf -ContentType "application/json" -Body '{"questao_ids":["enade-sistemas-de-informacao-2021-ce-obj-q09","enade-sistemas-de-informacao-2021-ce-obj-q33"],"incluir_gabarito":true}' -OutFile "$env:TEMP\demo_professor.pdf"
 ```
 
 ### Passo 8. Limpar o ambiente isolado após a demonstração

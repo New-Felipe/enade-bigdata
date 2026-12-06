@@ -14,11 +14,12 @@ Valida:
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
@@ -33,7 +34,10 @@ from api.main import criar_app
 from api.redis_client import ConfiguracoesRedis
 from api.sessoes import GerenciadorSessoesLista
 from consumer.indexacao import indexar_questao
-from producer.publicar_lote_canonico import publicar_lote_canonico
+from producer.publicar_lote_canonico import (
+    main as main_publicar_lote,
+    publicar_lote_canonico,
+)
 from scripts.validar_modelo import CAMINHO_SCHEMA, validar_documento
 
 RAIZ = Path(__file__).resolve().parents[1]
@@ -240,6 +244,127 @@ class TestPublicadorLoteCanonico(unittest.TestCase):
             self.assertEqual(relatorio["invalidos"], 1)
             self.assertEqual(relatorio["publicados"], 1)
             self.assertEqual(relatorio["ids_publicados"], [exemplo["id"]])
+
+    def test_diretorio_vazio_e_inexistente_tratados_com_seguranca(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta_vazia = Path(tmp)
+            with self.assertRaises(FileNotFoundError):
+                publicar_lote_canonico(pasta_vazia, dry_run=True)
+
+            self.assertEqual(
+                main_publicar_lote(["--diretorio", str(pasta_vazia), "--dry-run"]),
+                1,
+            )
+
+            inexistente = pasta_vazia / "nao_existe"
+            with self.assertRaises(FileNotFoundError):
+                publicar_lote_canonico(inexistente, dry_run=True)
+            self.assertEqual(
+                main_publicar_lote(["--diretorio", str(inexistente), "--dry-run"]),
+                1,
+            )
+
+    def test_falha_parcial_envio_registra_erro_fecha_produtor_e_cli_retorna_1(self) -> None:
+        produtor_mock = Mock()
+        chamadas = {"n": 0}
+
+        def send_com_falha(topico: str, key: bytes, value: bytes):
+            chamadas["n"] += 1
+            futuro = Mock()
+            if chamadas["n"] == 1:
+                futuro.get.side_effect = RuntimeError("broker indisponivel temporariamente")
+            else:
+                futuro.get.return_value = SimpleNamespace(topic=topico, partition=0, offset=1)
+            return futuro
+
+        produtor_mock.send.side_effect = send_com_falha
+        relatorio = publicar_lote_canonico(
+            DIR_EXEMPLOS,
+            produtor_factory=Mock(return_value=produtor_mock),
+        )
+        self.assertEqual(relatorio["publicados"], 1)
+        self.assertEqual(relatorio["falhas_envio"], 1)
+        self.assertEqual(len(relatorio["erros_envio"]), 1)
+        produtor_mock.close.assert_called_once()
+
+        with patch(
+            "producer.publicar_lote_canonico.publicar_lote_canonico",
+            return_value=relatorio,
+        ):
+            self.assertEqual(
+                main_publicar_lote(["--diretorio", str(DIR_EXEMPLOS)]),
+                1,
+            )
+
+    def test_opcoes_seguranca_kafka_gssapi_propagadas_para_produtor(self) -> None:
+        produtor_mock = Mock()
+        futuro = Mock()
+        futuro.get.return_value = SimpleNamespace(topic="enade-questoes", partition=0, offset=0)
+        produtor_mock.send.return_value = futuro
+        factory = Mock(return_value=produtor_mock)
+
+        env_seguro = {
+            "KAFKA_SECURITY_PROTOCOL": "SASL_SSL",
+            "KAFKA_SASL_MECHANISM": "GSSAPI",
+            "KAFKA_SASL_KERBEROS_SERVICE_NAME": "kafka",
+            "KAFKA_SSL_CAFILE": "/etc/kafka/tls/ca.crt",
+        }
+        with patch.dict(os.environ, env_seguro, clear=False):
+            relatorio = publicar_lote_canonico(
+                DIR_EXEMPLOS,
+                bootstrap_servers="kafka-krb5:9094",
+                produtor_factory=factory,
+            )
+
+        self.assertEqual(relatorio["publicados"], 2)
+        factory.assert_called_once_with(
+            bootstrap_servers="kafka-krb5:9094",
+            acks="all",
+            retries=3,
+            security_protocol="SASL_SSL",
+            sasl_mechanism="GSSAPI",
+            sasl_kerberos_service_name="kafka",
+            ssl_cafile="/etc/kafka/tls/ca.crt",
+        )
+
+    def test_ignorar_invalidos_com_zero_validos_retorna_exit_1(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta = Path(tmp)
+            (pasta / "01_ruim.json").write_text('{"id": ""}', encoding="utf-8")
+            self.assertEqual(
+                main_publicar_lote(
+                    ["--diretorio", str(pasta), "--ignorar-invalidos", "--dry-run"]
+                ),
+                1,
+            )
+
+    def test_reexecucao_lote_preserva_idempotencia_final_no_elasticsearch(self) -> None:
+        mensagens_kafka: list[bytes] = []
+        produtor_mock = Mock()
+
+        def fake_send(topico: str, key: bytes, value: bytes):
+            mensagens_kafka.append(value)
+            futuro = Mock()
+            futuro.get.return_value = SimpleNamespace(
+                topic=topico, partition=0, offset=len(mensagens_kafka) - 1
+            )
+            return futuro
+
+        produtor_mock.send.side_effect = fake_send
+        factory = Mock(return_value=produtor_mock)
+
+        # Duas execuções do publicador geram 4 mensagens no Kafka (at-least-once),
+        # mas a indexação por _id determinístico preserva exatamente 2 documentos finais.
+        r1 = publicar_lote_canonico(DIR_EXEMPLOS, produtor_factory=factory)
+        r2 = publicar_lote_canonico(DIR_EXEMPLOS, produtor_factory=factory)
+        self.assertEqual(r1["publicados"], 2)
+        self.assertEqual(r2["publicados"], 2)
+        self.assertEqual(len(mensagens_kafka), 4)
+
+        es_fake = _FakeElasticsearch()
+        for raw in mensagens_kafka:
+            indexar_questao(es_fake, json.loads(raw.decode("utf-8")))
+        self.assertEqual(len(es_fake.docs), 2)
 
 
 class TestPipelineIntegradoInMemory(unittest.TestCase):

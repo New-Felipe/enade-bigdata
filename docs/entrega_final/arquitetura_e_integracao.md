@@ -61,7 +61,7 @@ flowchart LR
    - `extractor/gerar_canonicos.py` / `extractor/gerar_canonicos_2017.py` associa o gabarito oficial, classifica FG/CE, recupera figuras/diagramas/alternativas gráficas em PNG, converte ao JSON Schema canônico (`docs/schemas/questao.schema.json`) e gera `relatorio_processamento.json`.
 2. **Publicação em Lote no Apache Kafka (`producer/publicar_lote_canonico.py`):**
    - Valida previamente todo o diretório de JSONs canônicos contra `docs/schemas/questao.schema.json` e regras semânticas (`scripts/validar_modelo.py`), bloqueando IDs duplicados ou documentos inválidos antes do envio (fail-fast por padrão; suporta `--dry-run` e `--ignorar-invalidos`).
-   - Publica cada questão com chave determinística `key = id.encode("utf-8")` e `acks="all"`, compatível com `PLAINTEXT` (dev/isolado) e `SASL_SSL`/`GSSAPI` (Kerberos).
+   - Publica cada questão com chave determinística `key = id.encode("utf-8")` e `acks="all"`, compatível com `PLAINTEXT` (dev/isolado) e `SASL_SSL`/`GSSAPI` (Kerberos). A reexecução do publicador envia novas mensagens ao tópico Kafka (o broker não bloqueia mensagens repetidas entre execuções), sendo a idempotência quanto ao estado final garantida na indexação do Elasticsearch por `_id = questao["id"]`.
 3. **Consumo, Validação, DLQ e Indexação (`consumer/consumir_questoes.py`):**
    - Consome de `enade-questoes` com `enable_auto_commit=False`.
    - Valida UTF-8, sintaxe JSON, JSON Schema Draft 2020-12 e regras semânticas; mensagens inválidas ou nulas são encaminhadas com metadados de rastreio e payload Base64 para `enade-questoes-dlq`.
@@ -114,9 +114,13 @@ Todos os endpoints de negócio estão expostos na aplicação FastAPI (`api/main
 
 ---
 
-## 5. Evidência do Teste Integrado Real (PDF Oficial ENADE 2021 → API Autenticada)
+## 5. Evidência do Teste Integrado Real e Separação de Escopos
 
-Executado em ambiente controlado e isolado (`docker-compose.bench53.yml`, sem alterar índices/volumes persistentes `enade-*`) combinado com autenticação LDAPS real somente leitura em `enade-openldap` (`ldaps://localhost:636`):
+Para preservar rigor metodológico, distinguem-se explicitamente três escopos: **(A)** o fluxo ponta a ponta executado em ambiente experimental isolado, **(B)** as verificações independentes da pilha protegida e **(C)** o que não foi executado nesta Fase 1.
+
+### 5.A. Fluxo E2E executado em ambiente experimental isolado (`enade-bench53` + `enade-openldap` somente leitura)
+
+> **Escopo de segurança deste E2E:** o Kafka (`bench53-kafka:39092`) e o Elasticsearch (`bench53-elasticsearch:19200`) deste teste operaram em **modo experimental isolado sem TLS/GSSAPI** (para não modificar volumes ou índices persistentes `enade-*`), combinados com autenticação LDAPS real somente leitura em `enade-openldap` (`ldaps://localhost:636`). A pilha Kerberos/HTTPS foi verificada separadamente na Seção 5.B.
 
 | Etapa | Componente Executado | Resultado Medido |
 | :--- | :--- | :--- |
@@ -129,11 +133,17 @@ Executado em ambiente controlado e isolado (`docker-compose.bench53.yml`, sem al
 | 7. Cache Redis | `bench53-redis:26379` | Sequência comprovada na busca `termo=UML&ano=2021`: `MISS` → `HIT` → `POST /api/cache/invalidar` → `MISS` |
 | 8. Exportação JSON e PDF | `GET /api/lista/exportar/*` e `POST /api/exportar/*` | PDF estudante: `169.194 B`, `4` páginas, **6 imagens reais embutidas**, sem gabarito; PDF professor: `169.882 B`, `5` páginas, **6 imagens reais embutidas**, com `Gabarito Oficial Consolidado` |
 
-### Verificação Complementar na Pilha Protegida (`docker-compose.security.yml`, somente leitura)
+### 5.B. Verificações independentes da pilha protegida (`docker-compose.security.yml`, somente leitura)
 
 - `RUN_LIVE_SECURITY_TESTS=1 pytest tests/test_integracao_ldap_real.py tests/test_seguranca_servicos.py -v`: **7 passed, 2 subtests passed** em `2,71 s` (LDAPS `:636`, StartTLS `:389`, anti-injeção LDAP, Elasticsearch HTTPS `:9201` rejeitando anônimo `401`, credencial errada `AuthenticationException`, escrita bloqueada para `svc_api` com `AuthorizationException` e leitura autorizada via `svc_api` + JWT `professor1`).
 - `enade-kafka-krb5` (`SASL_SSL`/`GSSAPI`, leitura via `kafka-topics.sh` e `kafka-acls.sh`): tópicos `enade-questoes` e `enade-questoes-dlq` ativos e ACLs de menor privilégio confirmadas (`User:producer` WRITE/DESCRIBE; `User:consumer` READ/DESCRIBE + WRITE/DESCRIBE na DLQ + READ no grupo `enade-validacao`).
 - Índice persistente `enade-questoes` em `enade-elasticsearch-sec`: contagem preservada (`3` documentos, sem alterações).
+
+### 5.C. Funcionalidades não executadas nesta Fase 1
+
+- Reexecução ponta a ponta do pipeline OCR do ENADE 2017 (dependente de Tesseract OCR Windows local; validado na auditoria da PR #57).
+- Execução do lote completo de 40 questões ENADE 2021 diretamente sobre a pilha persistente `enade-kafka-krb5`/`enade-elasticsearch-sec` (evitada nesta fase para preservar intactos os volumes e o índice persistente de 3 documentos).
+- Toda a camada de interface web, CORS, fluxo no navegador e capturas de tela da **Issue #52 / PR #60**.
 
 ---
 

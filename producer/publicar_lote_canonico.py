@@ -4,6 +4,13 @@ Ponte reproduzível entre a saída canônica do extrator (`extractor/gerar_canon
 e o tópico Kafka (`enade-questoes`), reutilizando a validação oficial do modelo
 (`scripts/validar_modelo.py`) e a configuração de segurança SASL_SSL/GSSAPI de
 `producer/publicar_questao.py`.
+
+Semântica de entrega e idempotência:
+- A reexecução do publicador envia novas mensagens ao tópico Kafka (o broker não
+  elimina automaticamente mensagens repetidas entre execuções distintas).
+- A idempotência quanto ao estado final do acervo é garantida no destino
+  (Elasticsearch), onde o consumidor indexa cada documento utilizando `_id = id`
+  determinístico (semântica *at-least-once* com escrita idempotente).
 """
 
 from __future__ import annotations
@@ -198,11 +205,25 @@ def publicar_lote_canonico(
                 )
 
         if hasattr(produtor, "flush"):
-            produtor.flush(timeout=timeout_envio_s)
+            try:
+                produtor.flush(timeout=timeout_envio_s)
+            except Exception as erro:
+                relatorio["falhas_envio"] += 1
+                relatorio["erros_envio"].append(
+                    {
+                        "arquivo": "<flush>",
+                        "id": "<flush>",
+                        "erro": f"{type(erro).__name__}: {erro}",
+                    }
+                )
+                logger.exception("Falha ao executar flush do produtor Kafka.")
     finally:
         if produtor is not None:
-            produtor.close()
-            logger.info("Conexão do produtor em lote encerrada.")
+            try:
+                produtor.close()
+                logger.info("Conexão do produtor em lote encerrada.")
+            except Exception:
+                logger.exception("Falha ao encerrar conexão do produtor em lote.")
 
     return relatorio
 
@@ -211,13 +232,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Valida e publica um diretório de questões ENADE canônicas no Apache Kafka."
     )
+    dir_env = (os.getenv("QUESTOES_CANONICAS_DIR") or "").strip()
     parser.add_argument(
         "--diretorio",
         type=Path,
-        default=Path(os.getenv("QUESTOES_CANONICAS_DIR", ""))
-        if os.getenv("QUESTOES_CANONICAS_DIR")
-        else None,
-        required=not bool(os.getenv("QUESTOES_CANONICAS_DIR")),
+        default=Path(dir_env) if dir_env else None,
+        required=not bool(dir_env),
         help="Diretório contendo os arquivos JSON canônicos gerados pelo extrator.",
     )
     parser.add_argument(
@@ -262,14 +282,19 @@ def main(argv: list[str] | None = None) -> int:
     logging.getLogger("kafka").setLevel(logging.WARNING)
 
     args = _parse_args(argv)
-    relatorio = publicar_lote_canonico(
-        args.diretorio,
-        topico=args.topico,
-        bootstrap_servers=args.bootstrap_servers,
-        recursivo=args.recursivo,
-        dry_run=args.dry_run,
-        ignorar_invalidos=args.ignorar_invalidos,
-    )
+    try:
+        relatorio = publicar_lote_canonico(
+            args.diretorio,
+            topico=args.topico,
+            bootstrap_servers=args.bootstrap_servers,
+            recursivo=args.recursivo,
+            dry_run=args.dry_run,
+            ignorar_invalidos=args.ignorar_invalidos,
+        )
+    except FileNotFoundError as erro:
+        logger.error("%s", erro)
+        print(f"Erro: {erro}", file=sys.stderr)
+        return 1
 
     if args.relatorio_saida is not None:
         args.relatorio_saida.parent.mkdir(parents=True, exist_ok=True)
@@ -290,6 +315,8 @@ def main(argv: list[str] | None = None) -> int:
     if relatorio["falhas_envio"] > 0:
         return 1
     if relatorio["invalidos"] > 0 and not args.ignorar_invalidos:
+        return 1
+    if relatorio["validos"] == 0 and relatorio["invalidos"] > 0:
         return 1
     return 0
 
