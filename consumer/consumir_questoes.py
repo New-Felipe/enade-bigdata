@@ -268,6 +268,23 @@ def main():
 
             confirmar_mensagem(consumidor, mensagem)
 
+            if (os.getenv("REDIS_INVALIDAR_NO_CONSUMO") or "").strip().lower() in {
+                "1",
+                "true",
+                "sim",
+                "yes",
+                "on",
+            }:
+                try:
+                    from api.cache import invalidar_cache_apos_indexacao
+
+                    invalidar_cache_apos_indexacao(questao["id"])
+                except Exception as erro_cache:
+                    logger.warning(
+                        "Invalidacao opcional de cache Redis ignorada: %s",
+                        type(erro_cache).__name__,
+                    )
+
     except Exception as erro:
         erro_original = erro
         raise

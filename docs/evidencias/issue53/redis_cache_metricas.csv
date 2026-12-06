@@ -1,0 +1,9 @@
+cenario,requisicoes,hits,misses,bypass,invalidacoes,hit_rate_ratio,hit_rate_pct,correspondencia_metricas_api,latencia_media_ms,latencia_p50_ms,latencia_p95_ms,variacao_p50_com_cache_pct
+primeira_consulta_fria,1,0,1,0,0,0.0,0.0,True,19.056,19.056,19.056,
+repeticao_identica_2x,2,1,1,0,0,0.5,50.0,True,6.7,6.7,8.985,
+multiplas_repetidas_50x,50,49,1,0,0,0.98,98.0,True,4.413,4.065,4.828,
+filtros_distintos_30x,30,0,30,0,0,0.0,0.0,True,10.063,9.439,12.161,
+carga_mista_repetida_e_filtros_30x,30,23,7,0,0,0.766667,76.67,True,5.879,4.818,10.766,
+apos_invalidacao_explicita_20x,20,18,2,0,1,0.9,90.0,True,4.582,4.09,9.63,
+apos_expiracao_ttl_20x,20,18,2,0,0,0.9,90.0,True,4.625,4.028,9.751,
+cache_desabilitado_300x,300,0,0,300,0,0.0,0.0,True,8.207,8.063,8.907,-52.19

@@ -3,6 +3,7 @@
 from contextlib import asynccontextmanager
 import copy
 import logging
+import os
 from typing import Any
 
 from fastapi import FastAPI, Request, status
@@ -14,10 +15,18 @@ from api.auth.ldap_client import AutenticadorLDAP
 from api.auth.rate_limit import LimitadorTaxaLogin
 from api.auth.routes import auth_router
 from api.auth.tokens import GerenciadorJWT
+from api.cache import CacheConsultas
+from api.complemento_routes import complemento_router
 from api.config import ConfiguracoesAPI, carregar_configuracoes
 from api.elasticsearch_client import (
     criar_cliente_elasticsearch,
     encerrar_cliente_elasticsearch,
+)
+from api.redis_client import (
+    ConfiguracoesRedis,
+    carregar_configuracoes_redis,
+    criar_cliente_redis,
+    encerrar_cliente_redis,
 )
 from api.routes import router
 from api.schemas import (
@@ -25,6 +34,7 @@ from api.schemas import (
     EXEMPLO_QUESTAO_DISCURSIVA,
     EXEMPLO_QUESTAO_OBJETIVA,
 )
+from api.sessoes import GerenciadorSessoesLista
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +48,10 @@ def criar_app(
     ldap_authenticator: Any = None,
     jwt_manager: Any = None,
     login_rate_limiter: Any = None,
+    redis_config: ConfiguracoesRedis | None = None,
+    redis_client: Any = None,
+    cache_consultas: CacheConsultas | None = None,
+    sessoes_manager: GerenciadorSessoesLista | None = None,
 ) -> FastAPI:
     """Cria e configura a instância da aplicação FastAPI."""
 
@@ -72,6 +86,40 @@ def criar_app(
             application.state.es_client = criar_cliente_elasticsearch(cfg)
             application.state.es_client_gerenciado = True
 
+        rcfg = getattr(application.state, "redis_config", None)
+        if rcfg is None:
+            # Quando um mock ES é injetado em testes unitários sem Redis explícito
+            # nem variáveis de ambiente Redis, evita tentativas lentas de socket local.
+            if (
+                cliente_es is not None
+                and redis_client is None
+                and not os.getenv("REDIS_URL")
+                and not os.getenv("REDIS_HOST")
+                and not os.getenv("REDIS_ENABLED")
+            ):
+                rcfg = ConfiguracoesRedis(enabled=False)
+            else:
+                rcfg = carregar_configuracoes_redis()
+            application.state.redis_config = rcfg
+
+        if getattr(application.state, "redis_client", None) is None and rcfg.enabled:
+            application.state.redis_client = criar_cliente_redis(rcfg)
+            application.state.redis_client_gerenciado = (
+                application.state.redis_client is not None
+            )
+
+        if getattr(application.state, "cache_consultas", None) is None:
+            application.state.cache_consultas = CacheConsultas(
+                application.state.redis_client,
+                rcfg,
+            )
+
+        if getattr(application.state, "sessoes_manager", None) is None:
+            application.state.sessoes_manager = GerenciadorSessoesLista(
+                application.state.redis_client,
+                rcfg,
+            )
+
         try:
             yield
         finally:
@@ -79,6 +127,10 @@ def criar_app(
                 encerrar_cliente_elasticsearch(application.state.es_client)
                 application.state.es_client = None
                 application.state.es_client_gerenciado = False
+            if getattr(application.state, "redis_client_gerenciado", False):
+                encerrar_cliente_redis(application.state.redis_client)
+                application.state.redis_client = None
+                application.state.redis_client_gerenciado = False
 
     application = FastAPI(
         title="ENADE Big Data API",
@@ -99,6 +151,11 @@ def criar_app(
     application.state.ldap_authenticator = ldap_authenticator
     application.state.jwt_manager = jwt_manager
     application.state.login_rate_limiter = login_rate_limiter
+    application.state.redis_config = redis_config
+    application.state.redis_client = redis_client
+    application.state.redis_client_gerenciado = False
+    application.state.cache_consultas = cache_consultas
+    application.state.sessoes_manager = sessoes_manager
 
     @application.exception_handler(Exception)
     async def tratar_erro_interno(request: Request, exc: Exception) -> JSONResponse:
@@ -114,6 +171,7 @@ def criar_app(
 
     application.include_router(auth_router)
     application.include_router(router)
+    application.include_router(complemento_router)
 
     def custom_openapi() -> dict[str, Any]:
         if application.openapi_schema is not None:
