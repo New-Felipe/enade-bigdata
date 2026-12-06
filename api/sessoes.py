@@ -18,9 +18,10 @@ import json
 import logging
 import re
 import secrets
-from typing import Any
+import threading
+from typing import Any, Callable
 
-from redis.exceptions import RedisError
+from redis.exceptions import RedisError, WatchError
 
 from api.auth.models import UsuarioAutenticado
 from api.redis_client import ConfiguracoesRedis
@@ -28,6 +29,7 @@ from api.redis_client import ConfiguracoesRedis
 logger = logging.getLogger(__name__)
 
 PADRAO_SESSION_ID = re.compile(r"^[A-Za-z0-9_-]{20,128}$")
+MAX_TENTATIVAS_CAS = 15
 
 
 class ErroSessao(Exception):
@@ -96,6 +98,7 @@ class GerenciadorSessoesLista:
     ) -> None:
         self._redis = cliente_redis
         self._config = config or ConfiguracoesRedis()
+        self._fallback_lock = threading.Lock()
 
     def _exigir_redis(self) -> Any:
         if not self._config.enabled or self._redis is None:
@@ -266,6 +269,103 @@ class GerenciadorSessoesLista:
                 "Serviço de sessões temporariamente indisponível."
             ) from erro
 
+    def _mutar_sessao_atomica(
+        self,
+        session_id: str,
+        usuario: UsuarioAutenticado,
+        mutador: Callable[[dict[str, Any]], Any],
+        *,
+        atualizar_ativa: bool,
+    ) -> tuple[EstadoSessaoLista, Any]:
+        """Executa leitura-modificação-gravação atômica via WATCH/MULTI/EXEC no Redis.
+
+        Previne lost updates, duplicação indevida e violação de limite sob concorrência.
+        """
+        redis_cli = self._exigir_redis()
+        sid = validar_formato_session_id(session_id)
+        chave = self._chave_sessao(sid)
+        chave_usuario = self._chave_sessao_ativa_usuario(usuario.username)
+        ttl = self._config.sessao_ttl
+
+        pipeline_fn = getattr(redis_cli, "pipeline", None)
+        if callable(pipeline_fn):
+            for _ in range(MAX_TENTATIVAS_CAS):
+                try:
+                    with pipeline_fn() as pipe:
+                        pipe.watch(chave)
+                        bruto = pipe.get(chave)
+                        if bruto is None:
+                            pipe.unwatch()
+                            raise SessaoNaoEncontradaError("Sessão não encontrada ou expirada.")
+                        try:
+                            dados = json.loads(bruto)
+                            if not isinstance(dados, dict) or not isinstance(dados.get("owner"), str):
+                                raise ValueError("Payload de sessão corrompido.")
+                        except (TypeError, ValueError) as erro:
+                            pipe.unwatch()
+                            raise SessaoNaoEncontradaError("Sessão não encontrada ou expirada.") from erro
+
+                        self._verificar_proprietario(dados, usuario)
+                        resultado_mutacao = mutador(dados)
+                        dados["atualizada_em"] = _agora_iso()
+                        serializado = json.dumps(dados, ensure_ascii=False, separators=(",", ":"))
+
+                        pipe.multi()
+                        pipe.set(chave, serializado, ex=ttl)
+                        if atualizar_ativa:
+                            pipe.set(chave_usuario, sid, ex=ttl)
+                        pipe.execute()
+
+                        estado = EstadoSessaoLista(
+                            session_id=sid,
+                            usuario=usuario.username,
+                            questoes=list(dados.get("questoes", [])),
+                            criada_em=str(dados["criada_em"]),
+                            atualizada_em=str(dados["atualizada_em"]),
+                            ttl_segundos=ttl,
+                            limite_itens=self._config.sessao_max_itens,
+                        )
+                        return estado, resultado_mutacao
+                except WatchError:
+                    continue
+                except ErroSessao:
+                    raise
+                except (RedisError, OSError) as erro:
+                    logger.error("Falha transacional no Redis | erro=%s", type(erro).__name__)
+                    raise RedisIndisponivelError(
+                        "Serviço de sessões temporariamente indisponível."
+                    ) from erro
+
+            logger.error("Conflito concorrente persistente ao atualizar sessão no Redis.")
+            raise RedisIndisponivelError(
+                "Serviço de sessões temporariamente indisponível."
+            )
+
+        with self._fallback_lock:
+            dados, _ = self._ler_payload_sessao(sid)
+            self._verificar_proprietario(dados, usuario)
+            resultado_mutacao = mutador(dados)
+            dados["atualizada_em"] = _agora_iso()
+            estado = self._salvar_payload_sessao(
+                sid,
+                dados,
+                usuario,
+                atualizar_ativa=atualizar_ativa,
+            )
+            return estado, resultado_mutacao
+
+    def _obter_sid_ativo_existente(self, usuario: UsuarioAutenticado) -> str | None:
+        redis_cli = self._exigir_redis()
+        chave_usuario = self._chave_sessao_ativa_usuario(usuario.username)
+        try:
+            sid_ativo = redis_cli.get(chave_usuario)
+        except (RedisError, OSError) as erro:
+            logger.error("Falha ao recuperar sessão ativa | erro=%s", type(erro).__name__)
+            raise RedisIndisponivelError(
+                "Serviço de sessões temporariamente indisponível."
+            ) from erro
+        return str(sid_ativo) if sid_ativo else None
+
     def adicionar_questao(
         self,
         usuario: UsuarioAutenticado,
@@ -273,41 +373,27 @@ class GerenciadorSessoesLista:
         *,
         session_id: str | None = None,
     ) -> tuple[EstadoSessaoLista, bool]:
-        """Adiciona uma questão à lista persistente com deduplicação e limite de itens.
+        """Adiciona uma questão à lista persistente com atomicidade, deduplicação e limite de itens."""
+        estado_base = self.obter_ou_criar_sessao_ativa(usuario, session_id=session_id)
 
-        Retorna `(estado_atualizado, adicionada)` onde `adicionada=False` indica
-        que o ID já estava presente (idempotência sem duplicação).
-        """
-        estado_atual = self.obter_ou_criar_sessao_ativa(usuario, session_id=session_id)
-        dados, _ = self._ler_payload_sessao(estado_atual.session_id)
-        self._verificar_proprietario(dados, usuario)
+        def _mutar(dados: dict[str, Any]) -> bool:
+            questoes = list(dados.get("questoes", []))
+            if questao_id in questoes:
+                return False
+            if len(questoes) >= self._config.sessao_max_itens:
+                raise LimiteListaExcedidoError(
+                    f"Limite máximo de {self._config.sessao_max_itens} questões na lista atingido."
+                )
+            questoes.append(questao_id)
+            dados["questoes"] = questoes
+            return True
 
-        questoes = list(dados.get("questoes", []))
-        if questao_id in questoes:
-            dados["atualizada_em"] = _agora_iso()
-            estado = self._salvar_payload_sessao(
-                estado_atual.session_id,
-                dados,
-                usuario,
-                atualizar_ativa=(session_id is None),
-            )
-            return estado, False
-
-        if len(questoes) >= self._config.sessao_max_itens:
-            raise LimiteListaExcedidoError(
-                f"Limite máximo de {self._config.sessao_max_itens} questões na lista atingido."
-            )
-
-        questoes.append(questao_id)
-        dados["questoes"] = questoes
-        dados["atualizada_em"] = _agora_iso()
-        estado = self._salvar_payload_sessao(
-            estado_atual.session_id,
-            dados,
+        return self._mutar_sessao_atomica(
+            estado_base.session_id,
             usuario,
+            _mutar,
             atualizar_ativa=(session_id is None),
         )
-        return estado, True
 
     def remover_questao(
         self,
@@ -316,24 +402,28 @@ class GerenciadorSessoesLista:
         *,
         session_id: str | None = None,
     ) -> EstadoSessaoLista:
-        """Remove uma questão da lista persistente do usuário."""
-        estado_atual = self.obter_ou_criar_sessao_ativa(usuario, session_id=session_id)
-        dados, _ = self._ler_payload_sessao(estado_atual.session_id)
-        self._verificar_proprietario(dados, usuario)
+        """Remove uma questão da lista persistente do usuário de forma atômica."""
+        if session_id is not None:
+            sid_alvo = validar_formato_session_id(session_id)
+        else:
+            sid_alvo = self._obter_sid_ativo_existente(usuario)
+            if not sid_alvo:
+                raise QuestaoNaoEstaNaListaError("Questão não encontrada na lista atual.")
 
-        questoes = list(dados.get("questoes", []))
-        if questao_id not in questoes:
-            raise QuestaoNaoEstaNaListaError("Questão não encontrada na lista atual.")
+        def _mutar(dados: dict[str, Any]) -> None:
+            questoes = list(dados.get("questoes", []))
+            if questao_id not in questoes:
+                raise QuestaoNaoEstaNaListaError("Questão não encontrada na lista atual.")
+            questoes.remove(questao_id)
+            dados["questoes"] = questoes
 
-        questoes.remove(questao_id)
-        dados["questoes"] = questoes
-        dados["atualizada_em"] = _agora_iso()
-        return self._salvar_payload_sessao(
-            estado_atual.session_id,
-            dados,
+        estado, _ = self._mutar_sessao_atomica(
+            sid_alvo,
             usuario,
+            _mutar,
             atualizar_ativa=(session_id is None),
         )
+        return estado
 
     def limpar_lista(
         self,
@@ -342,15 +432,15 @@ class GerenciadorSessoesLista:
         session_id: str | None = None,
     ) -> EstadoSessaoLista:
         """Remove todas as questões da lista do usuário mantendo a sessão ativa."""
-        estado_atual = self.obter_ou_criar_sessao_ativa(usuario, session_id=session_id)
-        dados, _ = self._ler_payload_sessao(estado_atual.session_id)
-        self._verificar_proprietario(dados, usuario)
+        estado_base = self.obter_ou_criar_sessao_ativa(usuario, session_id=session_id)
 
-        dados["questoes"] = []
-        dados["atualizada_em"] = _agora_iso()
-        return self._salvar_payload_sessao(
-            estado_atual.session_id,
-            dados,
+        def _mutar(dados: dict[str, Any]) -> None:
+            dados["questoes"] = []
+
+        estado, _ = self._mutar_sessao_atomica(
+            estado_base.session_id,
             usuario,
+            _mutar,
             atualizar_ativa=(session_id is None),
         )
+        return estado

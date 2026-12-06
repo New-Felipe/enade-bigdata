@@ -278,6 +278,11 @@ def _carregar_questoes_para_exportacao(
     session_id: str | None = None,
 ) -> list[QuestaoSchema]:
     cfg = obter_config_redis(request)
+    if questao_ids is not None and session_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Informe 'questao_ids' ou 'session_id', não ambos simultaneamente.",
+        )
     if questao_ids is not None:
         # Remove duplicatas preservando ordem
         ids_unicos = list(dict.fromkeys(questao_ids))

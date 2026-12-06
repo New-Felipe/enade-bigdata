@@ -21,6 +21,7 @@ import unicodedata
 from typing import Any
 
 from fpdf import FPDF
+from PIL import Image
 
 from api.auth.models import UsuarioAutenticado
 from api.schemas import QuestaoSchema
@@ -51,6 +52,20 @@ SUBSTITUICOES_LATIN1 = {
     "\u2264": "<=",
     "\u2265": ">=",
     "\u2260": "!=",
+    "\u2248": "~=",
+    "\u221e": "inf",
+    "\u2211": "Soma",
+    "\u2208": "in",
+    "\u2209": "not in",
+    "\u2282": "sub",
+    "\u222a": "U",
+    "\u2229": "inter",
+    "\u03b1": "alpha",
+    "\u03b2": "beta",
+    "\u03b3": "gamma",
+    "\u0394": "Delta",
+    "\u03c0": "pi",
+    "\u03bb": "lambda",
     "\u00a0": " ",
 }
 
@@ -215,6 +230,51 @@ class _DocumentoPDFEnade(FPDF):
         self.cell(0, 8, f"Pagina {self.page_no()}/{{nb}}", align="C")
 
 
+def _escrever_bloco_texto(pdf: FPDF, texto: str, altura_linha: float) -> None:
+    """Escreve texto com quebra segura mesmo diante de tokens longos sem espaços."""
+    pdf.set_x(pdf.l_margin)
+    normalizado = _normalizar_texto_pdf(texto)
+    try:
+        pdf.multi_cell(
+            pdf.epw,
+            altura_linha,
+            normalizado,
+            new_x="LMARGIN",
+            new_y="NEXT",
+        )
+    except Exception:
+        pdf.set_x(pdf.l_margin)
+        pdf.multi_cell(
+            pdf.epw,
+            altura_linha,
+            normalizado,
+            wrapmode="CHAR",
+            new_x="LMARGIN",
+            new_y="NEXT",
+        )
+
+
+def _calcular_dimensoes_imagem_mm(
+    arquivo: Path,
+    largura_max_mm: float,
+    altura_max_mm: float,
+) -> tuple[float, float] | None:
+    try:
+        with Image.open(arquivo) as img:
+            largura_px, altura_px = img.size
+    except Exception:
+        return None
+    if largura_px <= 0 or altura_px <= 0:
+        return None
+    razao = altura_px / largura_px
+    largura_mm = largura_max_mm
+    altura_mm = largura_mm * razao
+    if altura_mm > altura_max_mm:
+        altura_mm = altura_max_mm
+        largura_mm = altura_mm / razao
+    return round(largura_mm, 2), round(altura_mm, 2)
+
+
 def _inserir_imagem_ou_referencia(
     pdf: FPDF,
     caminho_relativo: str,
@@ -222,28 +282,38 @@ def _inserir_imagem_ou_referencia(
     base_dir: Path | str | None,
     *,
     rotulo: str,
-    largura_max: float = 150.0,
+    largura_max: float = 145.0,
+    altura_max: float = 115.0,
 ) -> None:
     arquivo = resolver_caminho_imagem_seguro(caminho_relativo, questao, base_dir)
     if arquivo is not None:
-        try:
-            pdf.image(str(arquivo), w=min(largura_max, pdf.epw))
-            pdf.ln(2)
-            return
-        except Exception as erro:
-            logger.warning(
-                "Não foi possível incorporar imagem no PDF | ref=%s erro=%s",
-                Path(caminho_relativo).name,
-                type(erro).__name__,
-            )
+        dims = _calcular_dimensoes_imagem_mm(
+            arquivo,
+            min(largura_max, pdf.epw),
+            altura_max,
+        )
+        if dims is not None:
+            largura_mm, altura_mm = dims
+            espaco_restante = pdf.h - pdf.b_margin - pdf.get_y()
+            if espaco_restante < altura_mm + 4:
+                pdf.add_page()
+            try:
+                pdf.set_x(pdf.l_margin)
+                pdf.image(str(arquivo), w=largura_mm, h=altura_mm)
+                pdf.ln(2)
+                return
+            except Exception as erro:
+                logger.warning(
+                    "Não foi possível incorporar imagem no PDF | ref=%s erro=%s",
+                    Path(caminho_relativo).name,
+                    type(erro).__name__,
+                )
 
     pdf.set_font("Helvetica", "I", 9)
-    pdf.multi_cell(
-        0,
+    _escrever_bloco_texto(
+        pdf,
+        f"[{rotulo}: {Path(caminho_relativo).name}]",
         5,
-        _normalizar_texto_pdf(f"[{rotulo}: {Path(caminho_relativo).name}]"),
-        new_x="LMARGIN",
-        new_y="NEXT",
     )
 
 
@@ -330,7 +400,7 @@ def gerar_exportacao_pdf(
             pdf.ln(1)
 
         pdf.set_font("Helvetica", "", 10)
-        pdf.multi_cell(0, 5.5, _normalizar_texto_pdf(q.enunciado), new_x="LMARGIN", new_y="NEXT")
+        _escrever_bloco_texto(pdf, q.enunciado, 5.5)
 
         if q.imagens_enunciado:
             pdf.ln(1)
@@ -342,6 +412,7 @@ def gerar_exportacao_pdf(
                     imagens_base_dir,
                     rotulo="Imagem do enunciado",
                     largura_max=145.0,
+                    altura_max=115.0,
                 )
 
         if q.tipo_questao == "objetiva" and q.alternativas:
@@ -349,21 +420,9 @@ def gerar_exportacao_pdf(
             for alt in q.alternativas:
                 pdf.set_font("Helvetica", "", 9.5)
                 if alt.texto:
-                    pdf.multi_cell(
-                        0,
-                        5,
-                        _normalizar_texto_pdf(f"({alt.letra}) {alt.texto}"),
-                        new_x="LMARGIN",
-                        new_y="NEXT",
-                    )
+                    _escrever_bloco_texto(pdf, f"({alt.letra}) {alt.texto}", 5)
                 else:
-                    pdf.multi_cell(
-                        0,
-                        5,
-                        _normalizar_texto_pdf(f"({alt.letra}) [Alternativa gráfica]"),
-                        new_x="LMARGIN",
-                        new_y="NEXT",
-                    )
+                    _escrever_bloco_texto(pdf, f"({alt.letra}) [Alternativa gráfica]", 5)
                 if alt.imagem:
                     _inserir_imagem_ou_referencia(
                         pdf,
@@ -372,6 +431,7 @@ def gerar_exportacao_pdf(
                         imagens_base_dir,
                         rotulo=f"Imagem alternativa {alt.letra}",
                         largura_max=95.0,
+                        altura_max=65.0,
                     )
         elif q.tipo_questao == "discursiva":
             pdf.ln(1)

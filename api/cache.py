@@ -27,7 +27,12 @@ from typing import Any
 
 from redis.exceptions import RedisError
 
-from api.redis_client import ConfiguracoesRedis, criar_cliente_redis, encerrar_cliente_redis
+from api.redis_client import (
+    ConfiguracoesRedis,
+    carregar_configuracoes_redis,
+    criar_cliente_redis,
+    encerrar_cliente_redis,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -270,8 +275,7 @@ class CacheConsultas:
             epoch_atual = self._obter_epoch()
             chave_item = self.gerar_chave_questao(questao_id, epoch=epoch_atual)
             self._redis.delete(chave_item)
-            if self._redis.get(self.chave_epoch) is None:
-                self._redis.set(self.chave_epoch, "1", nx=True)
+            self._redis.set(self.chave_epoch, "1", nx=True)
             novo_epoch = int(self._redis.incr(self.chave_epoch))
             self._registrar_invalidacao()
             logger.info(
@@ -293,8 +297,7 @@ class CacheConsultas:
         if not self.habilitado:
             return 0
         try:
-            if self._redis.get(self.chave_epoch) is None:
-                self._redis.set(self.chave_epoch, "1", nx=True)
+            self._redis.set(self.chave_epoch, "1", nx=True)
             novo_epoch = int(self._redis.incr(self.chave_epoch))
             self._registrar_invalidacao()
             logger.info("Cache de consultas invalidado globalmente | novo_epoch=%d", novo_epoch)
@@ -339,10 +342,11 @@ def invalidar_cache_apos_indexacao(
     """
     cliente = None
     try:
-        cliente = criar_cliente_redis(config)
+        cfg = config or carregar_configuracoes_redis()
+        cliente = criar_cliente_redis(cfg)
         if cliente is None:
             return False
-        cache = CacheConsultas(cliente, config)
+        cache = CacheConsultas(cliente, cfg)
         return cache.invalidar_questao(questao_id) > 0
     except Exception as erro:
         logger.warning(

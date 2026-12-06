@@ -5,7 +5,7 @@ from typing import Annotated, Any, Literal
 
 from elasticsearch.exceptions import ApiError, NotFoundError, TransportError
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response, status
-from pydantic import StringConstraints
+from pydantic import StringConstraints, ValidationError
 
 from api.auth.dependencies import (
     MENSAGEM_NAO_AUTENTICADO,
@@ -241,8 +241,13 @@ def listar_questoes(
             limite=limite,
         )
         if status_cache == "HIT" and dados_cache is not None:
-            response.headers["X-Cache"] = "HIT"
-            return BuscaQuestoesResponse.model_validate(dados_cache)
+            try:
+                resposta_cache = BuscaQuestoesResponse.model_validate(dados_cache)
+                response.headers["X-Cache"] = "HIT"
+                return resposta_cache
+            except ValidationError:
+                logger.warning("Payload em cache de busca inválido; executando fallback ao Elasticsearch.")
+                status_cache = "MISS"
 
     try:
         resposta = buscar_questoes(
@@ -373,8 +378,13 @@ def obter_questao_por_id(
     if cache is not None:
         dados_cache, status_cache, chave_cache = cache.obter_questao(questao_id)
         if status_cache == "HIT" and dados_cache is not None:
-            response.headers["X-Cache"] = "HIT"
-            return QuestaoSchema.model_validate(dados_cache)
+            try:
+                questao_cache = QuestaoSchema.model_validate(dados_cache)
+                response.headers["X-Cache"] = "HIT"
+                return questao_cache
+            except ValidationError:
+                logger.warning("Payload em cache de questão inválido; executando fallback ao Elasticsearch.")
+                status_cache = "MISS"
 
     try:
         resposta = cliente.get(index=INDICE_QUESTOES, id=questao_id)
@@ -464,8 +474,13 @@ def obter_estatisticas(
             escopo_perfil="professor"
         )
         if status_cache == "HIT" and dados_cache is not None:
-            response.headers["X-Cache"] = "HIT"
-            return EstatisticasResponse.model_validate(dados_cache)
+            try:
+                est_cache = EstatisticasResponse.model_validate(dados_cache)
+                response.headers["X-Cache"] = "HIT"
+                return est_cache
+            except ValidationError:
+                logger.warning("Payload em cache de estatísticas inválido; executando fallback ao Elasticsearch.")
+                status_cache = "MISS"
 
     try:
         resposta = agregar_questoes(cliente)

@@ -1,11 +1,13 @@
 """Testes unitários e de integração real para Redis, cache, sessões/listas, exportação JSON/PDF e readiness."""
 
+from concurrent.futures import ThreadPoolExecutor
 import copy
 import json
 import logging
 import os
 from pathlib import Path
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -20,7 +22,7 @@ from api.auth.config import ConfiguracoesSeguranca
 from api.auth.models import UsuarioAutenticado
 from api.auth.rate_limit import LimitadorTaxaLogin
 from api.auth.tokens import GerenciadorJWT
-from api.cache import CacheConsultas
+from api.cache import CacheConsultas, invalidar_cache_apos_indexacao
 from api.exportacao import resolver_caminho_imagem_seguro
 from api.main import criar_app
 from api.redis_client import (
@@ -336,6 +338,54 @@ class TestCacheConsultasAPI(unittest.TestCase):
             m = client.get("/api/metricas/cache", headers=hdrs["professor1"]).json()
             self.assertGreaterEqual(m["bypass_errors"], 1)
 
+    def test_consistencia_cache_atualizacao_es_payload_corrompido_e_prefixo_env(self):
+        rcfg = ConfiguracoesRedis(
+            enabled=True,
+            key_prefix="enade_custom",
+            cache_enabled=True,
+            cache_ttl_busca=120,
+            cache_ttl_questao=120,
+            cache_ttl_estatisticas=120,
+        )
+        app, es, rd, hdrs = _criar_ambiente_teste(redis_config=rcfg)
+        qid = EXEMPLO_QUESTAO_OBJETIVA["id"]
+
+        with TestClient(app) as client:
+            # 1. Consulta inicial MISS -> HIT
+            g1 = client.get(f"/api/questoes/{qid}", headers=hdrs["estudante1"])
+            g2 = client.get(f"/api/questoes/{qid}", headers=hdrs["estudante1"])
+            self.assertEqual(g1.headers["X-Cache"], "MISS")
+            self.assertEqual(g2.headers["X-Cache"], "HIT")
+
+            # 2. Atualiza documento no Elasticsearch e invalida via gancho usando REDIS_KEY_PREFIX do ambiente
+            es.docs[qid]["enunciado"] = "Enunciado atualizado apos reindexacao Kafka."
+            with patch.dict(os.environ, {"REDIS_KEY_PREFIX": "enade_custom"}, clear=False):
+                with patch("api.cache.criar_cliente_redis", return_value=rd):
+                    self.assertTrue(invalidar_cache_apos_indexacao(qid))
+
+            g3 = client.get(f"/api/questoes/{qid}", headers=hdrs["estudante1"])
+            self.assertEqual(g3.headers["X-Cache"], "MISS")
+            self.assertEqual(
+                g3.json()["enunciado"],
+                "Enunciado atualizado apos reindexacao Kafka.",
+            )
+
+            # 3. Payload corrompido no Redis faz fallback seguro ao ES (sem HTTP 500)
+            chave_atual = app.state.cache_consultas.gerar_chave_questao(qid)
+            rd.set(chave_atual, json.dumps({"invalido": True}), ex=60)
+            g4 = client.get(f"/api/questoes/{qid}", headers=hdrs["estudante1"])
+            self.assertEqual(g4.status_code, 200)
+            self.assertEqual(g4.headers["X-Cache"], "MISS")
+
+            # 4. Falha na invalidação best-effort nunca propaga exceção
+            rd.disponivel = False
+            with patch("api.cache.criar_cliente_redis", return_value=rd):
+                self.assertFalse(invalidar_cache_apos_indexacao(qid))
+            self.assertEqual(
+                client.post("/api/cache/invalidar", headers=hdrs["professor1"]).status_code,
+                503,
+            )
+
 
 class TestSessoesEListasPersistentes(unittest.TestCase):
     def test_ciclo_completo_lista_deduplicacao_limite_isolamento_e_expiracao(self):
@@ -455,6 +505,60 @@ class TestSessoesEListasPersistentes(unittest.TestCase):
                 client.get("/api/lista", headers=hdrs["estudante1"]).status_code,
                 503,
             )
+
+    def test_duas_sessoes_mesmo_usuario_e_concorrencia_sem_lost_update(self):
+        rcfg = ConfiguracoesRedis(
+            enabled=True,
+            sessao_ttl=120,
+            sessao_max_itens=10,
+            exportacao_max_itens=10,
+        )
+        es = FakeElasticsearch()
+        ids_extra = []
+        for idx in range(1, 9):
+            doc = copy.deepcopy(EXEMPLO_QUESTAO_OBJETIVA)
+            doc["id"] = f"enade-sistemas-de-informacao-2023-ce-obj-q{idx:02d}"
+            doc["numero_questao"] = idx
+            es.docs[doc["id"]] = doc
+            ids_extra.append(doc["id"])
+
+        app, _, rd, hdrs = _criar_ambiente_teste(fake_es=es, redis_config=rcfg)
+        with TestClient(app) as client:
+            # Remover sem sessão ativa não cria sessão órfã
+            self.assertEqual(
+                client.delete(
+                    f"/api/lista/questoes/{ids_extra[0]}",
+                    headers=hdrs["estudante2"],
+                ).status_code,
+                404,
+            )
+            self.assertEqual(len(rd._dados), 0)
+
+            # Duas sessões independentes do mesmo usuário
+            sid1 = client.post("/api/sessoes", headers=hdrs["estudante1"]).json()["session_id"]
+            sid2 = client.post("/api/sessoes", headers=hdrs["estudante1"]).json()["session_id"]
+            self.assertNotEqual(sid1, sid2)
+
+            client.post("/api/lista/questoes", json={"questao_id": ids_extra[0], "session_id": sid1}, headers=hdrs["estudante1"])
+            client.post("/api/lista/questoes", json={"questao_id": ids_extra[1], "session_id": sid2}, headers=hdrs["estudante1"])
+            self.assertEqual(client.get(f"/api/sessoes/{sid1}", headers=hdrs["estudante1"]).json()["questoes"], [ids_extra[0]])
+            self.assertEqual(client.get(f"/api/sessoes/{sid2}", headers=hdrs["estudante1"]).json()["questoes"], [ids_extra[1]])
+
+            # Adição concorrente de 8 itens distintos + duplicatas na mesma sessão
+            gerenciador = app.state.sessoes_manager
+            usuario = UsuarioAutenticado(username="estudante1", perfis=["estudante"])
+            sid_conc = gerenciador.criar_sessao(usuario).session_id
+            tarefas = ids_extra + ids_extra[:4]
+
+            def _add(qid: str):
+                return gerenciador.adicionar_questao(usuario, qid, session_id=sid_conc)
+
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                list(pool.map(_add, tarefas))
+
+            final = gerenciador.obter_sessao(sid_conc, usuario)
+            self.assertEqual(sorted(final.questoes), sorted(ids_extra))
+            self.assertEqual(len(final.questoes), len(set(final.questoes)))
 
 
 class TestExportacaoJsonEPdf(unittest.TestCase):
@@ -598,6 +702,85 @@ class TestExportacaoJsonEPdf(unittest.TestCase):
                     ).status_code,
                     403,
                 )
+                # Payload ambíguo (questao_ids + session_id simultâneos) -> 422
+                self.assertEqual(
+                    client.post(
+                        "/api/exportar/json",
+                        json={"questao_ids": [q_obj], "session_id": sid_est1},
+                        headers=hdrs["estudante1"],
+                    ).status_code,
+                    422,
+                )
+
+    def test_exportacao_pdf_multiformato_png_alto_jpeg_webp_matematica_e_ausente(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pasta_img = Path(tmp) / "imagens"
+            pasta_img.mkdir(parents=True, exist_ok=True)
+            # PNG alto (200x900) para testar limite de altura + quebra de página, JPEG e WEBP
+            Image.new("RGB", (200, 900), color=(25, 80, 140)).save(pasta_img / "alta.png")
+            Image.new("RGB", (160, 100), color=(140, 40, 40)).save(pasta_img / "foto.jpg", format="JPEG")
+            Image.new("RGB", (140, 90), color=(40, 130, 60)).save(pasta_img / "diagrama.webp", format="WEBP")
+
+            es = FakeElasticsearch()
+            doc_rico = copy.deepcopy(EXEMPLO_QUESTAO_COM_IMAGENS)
+            doc_rico["id"] = "enade-sistemas-de-informacao-2021-ce-obj-q77"
+            doc_rico["numero_questao"] = 77
+            doc_rico["texto_base"] = (
+                "Texto-base longo com acentuação portuguesa (áéíóúâêôãõç ÁÉÍÓÚÂÊÔÃÕÇ) e "
+                "símbolos matemáticos: α + β ≤ Δ → π ≈ 3,14 ≠ ∞, ∑ x ∈ A. " * 6
+            )
+            doc_rico["enunciado"] = (
+                "Analise a expressão f(n) ≤ O(n log n) com referência longa "
+                + ("https://enade.inep.gov.br/" + "segmento/" * 12)
+                + " e avalie as figuras a seguir."
+            )
+            doc_rico["imagens_enunciado"] = [
+                "imagens/alta.png",
+                "imagens/foto.jpg",
+                "imagens/ausente.png",
+            ]
+            doc_rico["alternativas"][0]["imagem"] = "imagens/diagrama.webp"
+            es.docs[doc_rico["id"]] = doc_rico
+
+            rcfg = ConfiguracoesRedis(
+                enabled=True,
+                exportacao_max_itens=5,
+                imagens_base_dir=tmp,
+            )
+            app, _, _, hdrs = _criar_ambiente_teste(fake_es=es, redis_config=rcfg)
+            with TestClient(app) as client:
+                resp = client.post(
+                    "/api/exportar/pdf",
+                    json={
+                        "questao_ids": [
+                            doc_rico["id"],
+                            EXEMPLO_QUESTAO_DISCURSIVA["id"],
+                        ],
+                        "incluir_gabarito": True,
+                    },
+                    headers=hdrs["professor1"],
+                )
+                self.assertEqual(resp.status_code, 200)
+                self.assertTrue(resp.content.startswith(b"%PDF-"))
+                with pymupdf.open(stream=resp.content, filetype="pdf") as pdf_doc:
+                    self.assertGreaterEqual(len(pdf_doc), 2)
+                    texto = "\n".join(p.get_text() for p in pdf_doc)
+                    total_imgs = sum(len(p.get_images()) for p in pdf_doc)
+                    for pagina in pdf_doc:
+                        for info in pagina.get_image_info():
+                            bbox = info["bbox"]
+                            self.assertGreaterEqual(bbox[0], 0)
+                            self.assertLessEqual(bbox[2], pagina.rect.width + 1)
+                            self.assertLessEqual(bbox[3], pagina.rect.height + 1)
+
+                self.assertGreaterEqual(total_imgs, 3)  # PNG alto + JPEG + WEBP
+                self.assertIn("acentuação portuguesa", texto)
+                self.assertIn("<=", texto)
+                self.assertIn("->", texto)
+                self.assertIn("pi", texto)
+                self.assertIn("[Imagem do enunciado: ausente.png]", texto)
+                self.assertIn("Gabarito Oficial Consolidado", texto)
+                self.assertNotIn(str(tmp), texto)
 
 
 class TestReadinessDependencias(unittest.TestCase):
@@ -705,6 +888,69 @@ class TestIntegracaoRedisReal(unittest.TestCase):
                 pdf_resp = client.get("/api/lista/exportar/pdf", headers=hdrs["professor1"])
                 self.assertEqual(pdf_resp.status_code, 200)
                 self.assertTrue(pdf_resp.content.startswith(b"%PDF-"))
+
+                # Concorrência REAL via WATCH/MULTI/EXEC no Redis 7.4 (12 threads, 8 itens únicos + 4 duplicatas)
+                ids_conc = []
+                for idx in range(10, 18):
+                    doc_c = copy.deepcopy(EXEMPLO_QUESTAO_OBJETIVA)
+                    doc_c["id"] = f"enade-sistemas-de-informacao-2023-ce-obj-q{idx:02d}"
+                    doc_c["numero_questao"] = idx
+                    es.docs[doc_c["id"]] = doc_c
+                    ids_conc.append(doc_c["id"])
+
+                ger = app.state.sessoes_manager
+                u_prof = UsuarioAutenticado(username="professor1", perfis=["professor"])
+                sid_conc = ger.criar_sessao(u_prof).session_id
+                barreira = threading.Barrier(12)
+
+                def _worker(q_alvo: str):
+                    barreira.wait()
+                    return ger.adicionar_questao(u_prof, q_alvo, session_id=sid_conc)
+
+                with ThreadPoolExecutor(max_workers=12) as pool:
+                    list(pool.map(_worker, ids_conc + ids_conc[:4]))
+
+                estado_final = ger.obter_sessao(sid_conc, u_prof)
+                self.assertEqual(sorted(estado_final.questoes), sorted(ids_conc))
+                self.assertEqual(len(estado_final.questoes), 8)
+
+                # Remoção concorrente + adição simultânea no Redis real
+                b2 = threading.Barrier(2)
+
+                def _rem():
+                    b2.wait()
+                    ger.remover_questao(u_prof, ids_conc[0], session_id=sid_conc)
+
+                def _add_extra():
+                    b2.wait()
+                    ger.adicionar_questao(u_prof, EXEMPLO_QUESTAO_DISCURSIVA["id"], session_id=sid_conc)
+
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    f1, f2 = pool.submit(_rem), pool.submit(_add_extra)
+                    f1.result()
+                    f2.result()
+
+                apos_conc = ger.obter_sessao(sid_conc, u_prof)
+                self.assertNotIn(ids_conc[0], apos_conc.questoes)
+                self.assertIn(EXEMPLO_QUESTAO_DISCURSIVA["id"], apos_conc.questoes)
+                self.assertEqual(len(apos_conc.questoes), 8)
+
+                # Consistência real de cache após atualização no ES + POST /api/cache/invalidar
+                q_real = EXEMPLO_QUESTAO_OBJETIVA["id"]
+                c1 = client.get(f"/api/questoes/{q_real}", headers=hdrs["estudante1"])
+                c2 = client.get(f"/api/questoes/{q_real}", headers=hdrs["estudante1"])
+                self.assertEqual(c1.headers["X-Cache"], "MISS")
+                self.assertEqual(c2.headers["X-Cache"], "HIT")
+                es.docs[q_real]["enunciado"] = "Enunciado atualizado no teste real Redis."
+                inv_r = client.post(
+                    "/api/cache/invalidar",
+                    json={"questao_id": q_real},
+                    headers=hdrs["professor1"],
+                )
+                self.assertEqual(inv_r.status_code, 200)
+                c3 = client.get(f"/api/questoes/{q_real}", headers=hdrs["estudante1"])
+                self.assertEqual(c3.headers["X-Cache"], "MISS")
+                self.assertEqual(c3.json()["enunciado"], "Enunciado atualizado no teste real Redis.")
         finally:
             encerrar_cliente_redis(cliente_real)
 
