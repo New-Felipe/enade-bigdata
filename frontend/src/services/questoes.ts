@@ -116,3 +116,29 @@ export function obterUrlImagemQuestao(
 
   return `/api/questoes/${encodeURIComponent(questaoId)}/imagens/${encodeURIComponent(nomeArquivo)}`
 }
+
+export async function carregarImagemQuestao(
+  questaoId: string,
+  caminhoImagem: string,
+  token: string,
+): Promise<string> {
+  const url = obterUrlImagemQuestao(questaoId, caminhoImagem)
+
+  const resposta = await fetch(url, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  })
+
+  if (!resposta.ok) {
+    throw new Error('Não foi possível carregar a imagem da questão.')
+  }
+
+  const imagem = await resposta.blob()
+
+  if (!imagem.type.startsWith('image/')) {
+    throw new Error('O servidor retornou um arquivo de imagem inválido.')
+  }
+
+  return URL.createObjectURL(imagem)
+}

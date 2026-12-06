@@ -2,10 +2,10 @@ import { useEffect, useState, type FormEvent } from 'react'
 import {
   buscarQuestoes,
   obterQuestaoPorId,
-  obterUrlImagemQuestao,
 } from './services/questoes'
 import type { Questao, RespostaBuscaQuestoes } from './types/questao'
 import { realizarLogin, type RespostaLogin } from './services/auth'
+import { ImagemAutenticada } from './components/ImagemAutenticada'
 import './App.css'
 
 function App() {
@@ -436,12 +436,12 @@ function App() {
                     <p>{questao.enunciado}</p>
 
                     {questao.imagens_enunciado?.map((caminhoImagem) => (
-                      <img
-                        key={caminhoImagem}
-                        src={obterUrlImagemQuestao(questao.id, caminhoImagem)}
+                      <ImagemAutenticada
+                        key={`${sessao?.access_token ?? 'sem-sessao'}:${questao.id}:${caminhoImagem}`}
+                        questaoId={questao.id}
+                        caminhoImagem={caminhoImagem}
+                        token={sessao?.access_token}
                         alt={`Imagem do enunciado da questão ${questao.numero_questao}`}
-                        className="imagem-questao"
-                        loading="lazy"
                       />
                     ))}
 
@@ -458,11 +458,11 @@ function App() {
                                   {alternativa.texto}
 
                                   {alternativa.imagem && (
-                                    <img
-                                      src={obterUrlImagemQuestao(questao.id, alternativa.imagem)}
+                                    <ImagemAutenticada
+                                      questaoId={questao.id}
+                                      caminhoImagem={alternativa.imagem}
+                                      token={sessao?.access_token}
                                       alt={`Imagem da alternativa ${alternativa.letra} da questão ${questao.numero_questao}`}
-                                      className="imagem-questao"
-                                      loading="lazy"
                                     />
                                   )}
                                 </li>

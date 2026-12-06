@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test, mock } from 'node:test'
 import {
   buscarQuestoes,
+  carregarImagemQuestao,
   obterQuestaoPorId,
   obterUrlImagemQuestao,
 } from '../src/services/questoes.ts'
@@ -264,6 +265,108 @@ test('envia a segunda página preservando os filtros da pesquisa', async () => {
 
     assert.equal(resultado.pagina, 2)
     assert.equal(resultado.total, 25)
+    assert.equal(fetchMock.mock.callCount(), 1)
+  } finally {
+    fetchMock.mock.restore()
+  }
+})
+
+test('carrega imagem autenticada com token JWT', async () => {
+  const fetchMock = mock.method(
+    globalThis,
+    'fetch',
+    async () =>
+      new Response(
+        new Blob(['imagem de teste'], { type: 'image/png' }),
+        { status: 200 },
+      ),
+  )
+
+  const urlMock = mock.method(
+    URL,
+    'createObjectURL',
+    () => 'blob:imagem-teste',
+  )
+
+  try {
+    const url = await carregarImagemQuestao(
+      'questao-teste-01',
+      'imagens/grafico.png',
+      'token-teste',
+    )
+
+    assert.equal(url, 'blob:imagem-teste')
+    assert.equal(fetchMock.mock.callCount(), 1)
+    assert.equal(urlMock.mock.callCount(), 1)
+
+    const [urlRequisitada, opcoes] =
+      fetchMock.mock.calls[0].arguments
+
+    assert.equal(
+      urlRequisitada,
+      '/api/questoes/questao-teste-01/imagens/grafico.png',
+    )
+
+    assert.equal(
+      opcoes.headers.Authorization,
+      'Bearer token-teste',
+    )
+  } finally {
+    fetchMock.mock.restore()
+    urlMock.mock.restore()
+  }
+})
+
+test('rejeita imagem quando a API retorna HTTP 401', async () => {
+  const fetchMock = mock.method(
+    globalThis,
+    'fetch',
+    async () => new Response(null, { status: 401 }),
+  )
+
+  try {
+    await assert.rejects(
+      carregarImagemQuestao(
+        'questao-teste-01',
+        'imagens/grafico.png',
+        'token-invalido',
+      ),
+      {
+        message: 'Não foi possível carregar a imagem da questão.',
+      },
+    )
+
+    assert.equal(fetchMock.mock.callCount(), 1)
+  } finally {
+    fetchMock.mock.restore()
+  }
+})
+
+test('rejeita arquivo que não é uma imagem', async () => {
+  const fetchMock = mock.method(
+    globalThis,
+    'fetch',
+    async () =>
+      new Response('Conteúdo inválido', {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/plain',
+        },
+      }),
+  )
+
+  try {
+    await assert.rejects(
+      carregarImagemQuestao(
+        'questao-teste-01',
+        'imagens/grafico.png',
+        'token-teste',
+      ),
+      {
+        message: 'O servidor retornou um arquivo de imagem inválido.',
+      },
+    )
+
     assert.equal(fetchMock.mock.callCount(), 1)
   } finally {
     fetchMock.mock.restore()
