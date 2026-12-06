@@ -6,12 +6,23 @@ import {
 import type { Questao, RespostaBuscaQuestoes } from './types/questao'
 import { realizarLogin, type RespostaLogin } from './services/auth'
 import { ImagemAutenticada } from './components/ImagemAutenticada'
+import {
+  adicionarQuestaoLista,
+  obterListaQuestoes,
+  removerQuestaoLista,
+  type SessaoLista,
+} from './services/lista'
 import './App.css'
 
 function App() {
   const [usuarioLogin, setUsuarioLogin] = useState('')
   const [senhaLogin, setSenhaLogin] = useState('')
   const [sessao, setSessao] = useState<RespostaLogin | null>(null)
+  const [consultaLista, setConsultaLista] = useState<{
+    token: string
+    lista?: SessaoLista
+    erro?: string
+  } | null>(null)
   const [carregandoLogin, setCarregandoLogin] = useState(false)
   const [erroLogin, setErroLogin] = useState<string | null>(null)
   const [termo, setTermo] = useState('')
@@ -60,6 +71,35 @@ function App() {
       console.error('Não foi possível salvar a lista de questões.', error)
     }
   }, [questoesSelecionadas])
+  useEffect(() => {
+    const token = sessao?.access_token
+
+    if (!token) return
+
+    let ativo = true
+
+    obterListaQuestoes(token)
+      .then((lista) => {
+        if (ativo) {
+          setConsultaLista({ token, lista })
+        }
+      })
+      .catch((erro: unknown) => {
+        if (ativo) {
+          setConsultaLista({
+            token,
+            erro:
+              erro instanceof Error
+                ? erro.message
+                : 'Erro ao consultar a lista de questões.',
+          })
+        }
+      })
+
+    return () => {
+      ativo = false
+    }
+  }, [sessao?.access_token])
   const [resultado, setResultado] = useState<RespostaBuscaQuestoes | null>(null)
   const [carregando, setCarregando] = useState(false)
   const [erro, setErro] = useState<string | null>(null)
@@ -186,25 +226,98 @@ function App() {
     }
   }
 
-  function adicionarQuestao(questao: Questao) {
-    setQuestoesSelecionadas((atuais) => {
-      const jaAdicionada = atuais.some(
-        (item) => item.id === questao.id,
-      )
 
-      if (jaAdicionada) {
+async function adicionarQuestao(questao: Questao) {
+  const token = sessao?.access_token
+
+  if (!token) {
+    setErroLogin('Faça login para adicionar questões à lista persistente.')
+    return
+  }
+
+  if (questoesSelecionadas.some((item) => item.id === questao.id)) {
+    return
+  }
+
+  try {
+    const resposta = await adicionarQuestaoLista(questao.id, token)
+
+    setConsultaLista((atual) =>
+      atual?.token === token
+        ? { token, lista: resposta }
+        : atual,
+    )
+
+    setQuestoesSelecionadas((atuais) => {
+      if (atuais.some((item) => item.id === questao.id)) {
         return atuais
       }
 
       return [...atuais, questao]
     })
-  }
+  } catch (error) {
+    const mensagem =
+      error instanceof Error
+        ? error.message
+        : 'Não foi possível adicionar a questão à lista persistente.'
 
-  function removerQuestao(id: string) {
+    setConsultaLista((atual) =>
+      atual?.token === token
+        ? { ...atual, erro: mensagem }
+        : atual,
+    )
+  }
+}
+
+async function removerQuestao(id: string) {
+  const token = sessao?.access_token
+
+  if (!token) {
     setQuestoesSelecionadas((atuais) =>
       atuais.filter((questao) => questao.id !== id),
     )
+    return
   }
+
+  const listaPersistente =
+    consultaLista?.token === token ? consultaLista.lista : null
+
+  if (!listaPersistente) {
+    return
+  }
+
+  if (!listaPersistente.questoes.includes(id)) {
+    setQuestoesSelecionadas((atuais) =>
+      atuais.filter((questao) => questao.id !== id),
+    )
+    return
+  }
+
+  try {
+    const resposta = await removerQuestaoLista(id, token)
+
+    setConsultaLista((atual) =>
+      atual?.token === token
+        ? { token, lista: resposta }
+        : atual,
+    )
+
+    setQuestoesSelecionadas((atuais) =>
+      atuais.filter((questao) => questao.id !== id),
+    )
+  } catch (error) {
+    const mensagem =
+      error instanceof Error
+        ? error.message
+        : 'Não foi possível remover a questão da lista persistente.'
+
+    setConsultaLista((atual) =>
+      atual?.token === token
+        ? { ...atual, erro: mensagem }
+        : atual,
+    )
+  }
+}
 
   function exportarQuestoesJSON() {
     if (questoesSelecionadas.length === 0) {
@@ -246,6 +359,19 @@ function App() {
               Conectado como <strong>{sessao.username}</strong>
             </p>
             <p>Perfil: {sessao.perfis.join(', ')}</p>
+
+            {consultaLista?.token !== sessao.access_token ? (
+              <p>Consultando lista persistente...</p>
+            ) : consultaLista.erro ? (
+              <p role="alert">{consultaLista.erro}</p>
+            ) : consultaLista.lista ? (
+              <p>
+                Lista persistente: {consultaLista.lista.total} questão(ões)
+                de {consultaLista.lista.limite_itens} permitidas.
+              </p>
+            ) : (
+              <p>Consultando lista persistente...</p>
+            )}
 
             <button type="button" onClick={() => setSessao(null)}>
               Sair
