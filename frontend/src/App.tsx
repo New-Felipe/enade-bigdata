@@ -663,14 +663,15 @@ async function exportarQuestoesPDF() {
                         </div>
                       )}
 
-                      <button
-                        type="button"
-                        className="botao-lista"
-                        disabled={questoesSelecionadas.some(
-                          (item) => item.id === questao.id,
-                        )}
-                        onClick={() => adicionarQuestao(questao)}
-                      >
+                        <button
+                          type="button"
+                          className="botao-lista"
+                          disabled={
+                            !sessao ||
+                            questoesSelecionadas.some((item) => item.id === questao.id)
+                          }
+                          onClick={() => adicionarQuestao(questao)}
+                        >
                         {questoesSelecionadas.some(
                           (item) => item.id === questao.id,
                         )
