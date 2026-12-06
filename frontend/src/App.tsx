@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   buscarQuestoes,
   obterQuestaoPorId,
@@ -18,6 +18,7 @@ function App() {
   const [usuarioLogin, setUsuarioLogin] = useState('')
   const [senhaLogin, setSenhaLogin] = useState('')
   const [sessao, setSessao] = useState<RespostaLogin | null>(null)
+  const geracaoSessaoRef = useRef(0)
   const [consultaLista, setConsultaLista] = useState<{
     token: string
     lista?: SessaoLista
@@ -34,43 +35,9 @@ function App() {
     '' | 'objetiva' | 'discursiva'
   >('')
   const [limite, setLimite] = useState(10)
-  const [questoesSelecionadas, setQuestoesSelecionadas] = useState<Questao[]>(
-    () => {
-      try {
-        const dadosSalvos = localStorage.getItem('enade-questoes-selecionadas')
 
-        if (!dadosSalvos) {
-          return []
-        }
+  const [questoesSelecionadas, setQuestoesSelecionadas] = useState<Questao[]>([])
 
-        const questoes = JSON.parse(dadosSalvos)
-
-        if (!Array.isArray(questoes)) {
-          return []
-        }
-
-        return questoes.filter(
-          (questao): questao is Questao =>
-            questao !== null &&
-            typeof questao === 'object' &&
-            typeof questao.id === 'string' &&
-            typeof questao.enunciado === 'string',
-        )
-      } catch {
-        return []
-      }
-    },
-  )
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        'enade-questoes-selecionadas',
-        JSON.stringify(questoesSelecionadas),
-      )
-    } catch (error) {
-      console.error('Não foi possível salvar a lista de questões.', error)
-    }
-  }, [questoesSelecionadas])
   useEffect(() => {
     const token = sessao?.access_token
 
@@ -82,6 +49,7 @@ function App() {
       .then((lista) => {
         if (ativo) {
           setConsultaLista({ token, lista })
+          setQuestoesSelecionadas(lista.itens ?? [])
         }
       })
       .catch((erro: unknown) => {
@@ -123,7 +91,7 @@ function App() {
 
     try {
       const dados = await realizarLogin(usuarioLogin.trim(), senhaLogin)
-
+      geracaoSessaoRef.current += 1
       setSessao(dados)
       setSenhaLogin('')
     } catch (error) {
@@ -229,6 +197,7 @@ function App() {
 
 async function adicionarQuestao(questao: Questao) {
   const token = sessao?.access_token
+  const geracaoInicial = geracaoSessaoRef.current
 
   if (!token) {
     setErroLogin('Faça login para adicionar questões à lista persistente.')
@@ -241,6 +210,8 @@ async function adicionarQuestao(questao: Questao) {
 
   try {
     const resposta = await adicionarQuestaoLista(questao.id, token)
+
+    if (geracaoSessaoRef.current !== geracaoInicial) return
 
     setConsultaLista((atual) =>
       atual?.token === token
@@ -256,6 +227,8 @@ async function adicionarQuestao(questao: Questao) {
       return [...atuais, questao]
     })
   } catch (error) {
+    if (geracaoSessaoRef.current !== geracaoInicial) return
+
     const mensagem =
       error instanceof Error
         ? error.message
@@ -271,6 +244,7 @@ async function adicionarQuestao(questao: Questao) {
 
 async function removerQuestao(id: string) {
   const token = sessao?.access_token
+  const geracaoInicial = geracaoSessaoRef.current
 
   if (!token) {
     setQuestoesSelecionadas((atuais) =>
@@ -295,6 +269,7 @@ async function removerQuestao(id: string) {
 
   try {
     const resposta = await removerQuestaoLista(id, token)
+    if (geracaoSessaoRef.current !== geracaoInicial) return
 
     setConsultaLista((atual) =>
       atual?.token === token
@@ -306,6 +281,7 @@ async function removerQuestao(id: string) {
       atuais.filter((questao) => questao.id !== id),
     )
   } catch (error) {
+    if (geracaoSessaoRef.current !== geracaoInicial) return
     const mensagem =
       error instanceof Error
         ? error.message
@@ -372,10 +348,17 @@ async function removerQuestao(id: string) {
             ) : (
               <p>Consultando lista persistente...</p>
             )}
-
-            <button type="button" onClick={() => setSessao(null)}>
-              Sair
-            </button>
+          <button
+            type="button"
+            onClick={() => {
+              geracaoSessaoRef.current += 1
+              setSessao(null)
+              setConsultaLista(null)
+              setQuestoesSelecionadas([])
+            }}
+          >
+            Sair
+          </button>
           </div>
         ) : (
           <form onSubmit={handleLogin}>
@@ -695,7 +678,7 @@ async function removerQuestao(id: string) {
           )}
         </section>
       )}
-    {questoesSelecionadas.length > 0 && (
+    {sessao && questoesSelecionadas.length > 0 && (
       <section
         className="lista-questoes"
         aria-labelledby="titulo-lista"
