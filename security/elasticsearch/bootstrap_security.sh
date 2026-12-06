@@ -125,6 +125,13 @@ if [ "$(es_status HEAD "/${INDICE}")" = "404" ]; then
     echo "[es-bootstrap] Indice ${INDICE} criado com mapping canonico."
 else
     echo "[es-bootstrap] Indice ${INDICE} ja existente (preservado)."
+    # Garante aditivamente os campos de imagem introduzidos na PR #57 sem apagar/recriar o indice
+    rc="$(es_status PUT "/${INDICE}/_mapping" '{"properties":{"imagens_enunciado":{"type":"keyword"},"alternativas":{"properties":{"imagem":{"type":"keyword"}}}}}')"
+    if [ "${rc}" != "200" ]; then
+        echo "[es-bootstrap] ERRO ao sincronizar campos aditivos do mapping de ${INDICE} (HTTP ${rc})." >&2
+        exit 1
+    fi
+    echo "[es-bootstrap] Mapping aditivo de ${INDICE} sincronizado (imagens_enunciado e alternativas.imagem)."
 fi
 
 rm -f /tmp/es_resp.json
