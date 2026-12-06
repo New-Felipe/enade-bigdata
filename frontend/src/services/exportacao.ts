@@ -1,7 +1,12 @@
 export async function exportarListaJSON(
   token: string,
+  incluirGabarito = false,
 ): Promise<Blob> {
-  const resposta = await fetch('/api/lista/exportar/json', {
+  const rota = incluirGabarito
+    ? '/api/lista/exportar/json?incluir_gabarito=true'
+    : '/api/lista/exportar/json'
+
+  const resposta = await fetch(rota, {
     method: 'GET',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -43,8 +48,13 @@ export async function exportarListaJSON(
 
 export async function exportarListaPDF(
   token: string,
+  incluirGabarito = false,
 ): Promise<Blob> {
-  const resposta = await fetch('/api/lista/exportar/pdf', {
+  const rota = incluirGabarito
+    ? '/api/lista/exportar/pdf?incluir_gabarito=true'
+    : '/api/lista/exportar/pdf'
+
+  const resposta = await fetch(rota, {
     method: 'GET',
     headers: {
       Authorization: `Bearer ${token}`,

@@ -28,6 +28,7 @@ function App() {
     lista?: SessaoLista
     erro?: string
   } | null>(null)
+  const [incluirGabarito, setIncluirGabarito] = useState(false)
   const [exportandoJSON, setExportandoJSON] = useState(false)
   const [exportandoPDF, setExportandoPDF] = useState(false)
   const [erroExportacao, setErroExportacao] = useState<string | null>(null)
@@ -315,7 +316,10 @@ async function exportarQuestoesJSON() {
   setErroExportacao(null)
 
   try {
-    const arquivo = await exportarListaJSON(token)
+    const arquivo = await exportarListaJSON(
+      token,
+      sessao?.perfis.includes('professor') === true && incluirGabarito,
+    )
 
     if (geracaoSessaoRef.current !== geracaoInicial) return
 
@@ -366,7 +370,10 @@ async function exportarQuestoesPDF() {
   setErroExportacao(null)
 
   try {
-    const arquivo = await exportarListaPDF(token)
+    const arquivo = await exportarListaPDF(
+      token,
+      sessao?.perfis.includes('professor') === true && incluirGabarito,
+    )
 
     if (geracaoSessaoRef.current !== geracaoInicial) return
 
@@ -438,6 +445,7 @@ async function exportarQuestoesPDF() {
               setExportandoJSON(false)
               setErroExportacao(null)
               setExportandoPDF(false)
+              setIncluirGabarito(false)
             }}
           >
             Sair
@@ -772,6 +780,19 @@ async function exportarQuestoesPDF() {
         </h2>
 
         <p>Questões selecionadas para organizar seus estudos.</p>
+
+        {sessao?.perfis.includes('professor') && (
+          <label>
+            <input
+              type="checkbox"
+              checked={incluirGabarito}
+              onChange={(evento) =>
+                setIncluirGabarito(evento.target.checked)
+              }
+            />
+            Incluir gabarito nas exportações
+          </label>
+        )}
 
         <button
           type="button"
