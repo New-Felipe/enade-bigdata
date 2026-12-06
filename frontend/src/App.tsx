@@ -7,6 +7,10 @@ import type { Questao, RespostaBuscaQuestoes } from './types/questao'
 import { realizarLogin, type RespostaLogin } from './services/auth'
 import { ImagemAutenticada } from './components/ImagemAutenticada'
 import {
+  exportarListaJSON,
+  exportarListaPDF,
+} from './services/exportacao'
+import {
   adicionarQuestaoLista,
   obterListaQuestoes,
   removerQuestaoLista,
@@ -24,6 +28,9 @@ function App() {
     lista?: SessaoLista
     erro?: string
   } | null>(null)
+  const [exportandoJSON, setExportandoJSON] = useState(false)
+  const [exportandoPDF, setExportandoPDF] = useState(false)
+  const [erroExportacao, setErroExportacao] = useState<string | null>(null)
   const [carregandoLogin, setCarregandoLogin] = useState(false)
   const [erroLogin, setErroLogin] = useState<string | null>(null)
   const [termo, setTermo] = useState('')
@@ -295,29 +302,102 @@ async function removerQuestao(id: string) {
   }
 }
 
-  function exportarQuestoesJSON() {
-    if (questoesSelecionadas.length === 0) {
-      return
-    }
+async function exportarQuestoesJSON() {
+  const token = sessao?.access_token
 
-    const conteudo = JSON.stringify(questoesSelecionadas, null, 2)
+  if (!token || exportandoJSON || questoesSelecionadas.length === 0) {
+    return
+  }
 
-    const arquivo = new Blob([conteudo], {
-      type: 'application/json;charset=utf-8',
-    })
+  const geracaoInicial = geracaoSessaoRef.current
+
+  setExportandoJSON(true)
+  setErroExportacao(null)
+
+  try {
+    const arquivo = await exportarListaJSON(token)
+
+    if (geracaoSessaoRef.current !== geracaoInicial) return
 
     const url = URL.createObjectURL(arquivo)
-    const link = document.createElement('a')
 
-    link.href = url
-    link.download = 'enade-questoes-selecionadas.json'
+    try {
+      const link = document.createElement('a')
 
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
+      link.href = url
+      link.download = 'enade-questoes.json'
 
-    URL.revokeObjectURL(url)
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+    } finally {
+      URL.revokeObjectURL(url)
+    }
+  } catch (error) {
+    if (geracaoSessaoRef.current !== geracaoInicial) return
+
+    setErroExportacao(
+      error instanceof Error
+        ? error.message
+        : 'Não foi possível exportar a lista de questões.',
+    )
+  } finally {
+    if (geracaoSessaoRef.current === geracaoInicial) {
+      setExportandoJSON(false)
+    }
   }
+}
+
+async function exportarQuestoesPDF() {
+  const token = sessao?.access_token
+
+  if (
+    !token ||
+    exportandoPDF ||
+    exportandoJSON ||
+    questoesSelecionadas.length === 0
+  ) {
+    return
+  }
+
+  const geracaoInicial = geracaoSessaoRef.current
+
+  setExportandoPDF(true)
+  setErroExportacao(null)
+
+  try {
+    const arquivo = await exportarListaPDF(token)
+
+    if (geracaoSessaoRef.current !== geracaoInicial) return
+
+    const url = URL.createObjectURL(arquivo)
+
+    try {
+      const link = document.createElement('a')
+
+      link.href = url
+      link.download = 'enade-questoes.pdf'
+
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+    } finally {
+      URL.revokeObjectURL(url)
+    }
+  } catch (error) {
+    if (geracaoSessaoRef.current !== geracaoInicial) return
+
+    setErroExportacao(
+      error instanceof Error
+        ? error.message
+        : 'Não foi possível exportar a lista em PDF.',
+    )
+  } finally {
+    if (geracaoSessaoRef.current === geracaoInicial) {
+      setExportandoPDF(false)
+    }
+  }
+}
 
   return (
     <main>
@@ -355,6 +435,9 @@ async function removerQuestao(id: string) {
               setSessao(null)
               setConsultaLista(null)
               setQuestoesSelecionadas([])
+              setExportandoJSON(false)
+              setErroExportacao(null)
+              setExportandoPDF(false)
             }}
           >
             Sair
@@ -693,8 +776,22 @@ async function removerQuestao(id: string) {
           type="button"
           className="botao-exportar"
           onClick={exportarQuestoesJSON}
+          disabled={exportandoJSON || exportandoPDF}
         >
-          Exportar JSON
+          {exportandoJSON ? 'Exportando JSON...' : 'Exportar JSON'}
+        </button>
+
+        {erroExportacao && (
+          <p role="alert">{erroExportacao}</p>
+        )}
+
+        <button
+          type="button"
+          className="botao-exportar"
+          onClick={exportarQuestoesPDF}
+          disabled={exportandoPDF || exportandoJSON}
+        >
+          {exportandoPDF ? 'Exportando PDF...' : 'Exportar PDF'}
         </button>
 
         <ul>
