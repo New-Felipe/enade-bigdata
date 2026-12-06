@@ -209,6 +209,20 @@ def listar_questoes(
             examples=["objetiva"],
         ),
     ] = None,
+    area: Annotated[
+        TextoOpcional,
+        Query(
+            description="Filtra pela área de conhecimento da questão.",
+            examples=["Computação"],
+        ),
+    ] = None,
+    tipo_conteudo: Annotated[
+        Literal["FG", "CE"] | None,
+        Query(
+            description="Filtra pelo tipo de conteúdo: FG ou CE.",
+            examples=["CE"],
+        ),
+    ] = None,
     limite: Annotated[
         int,
         Query(
@@ -237,6 +251,8 @@ def listar_questoes(
             ano=ano,
             curso=curso,
             tipo_questao=tipo_questao,
+            area=area,
+            tipo_conteudo=tipo_conteudo,
             deslocamento=(pagina - 1) * limite,
         )
     except (TransportError, ApiError) as erro:
@@ -255,6 +271,8 @@ def listar_questoes(
             ano=ano,
             curso=curso,
             tipo_questao=tipo_questao,
+            area=area,
+            tipo_conteudo=tipo_conteudo,
         ),
         resultados=resultados,
     )

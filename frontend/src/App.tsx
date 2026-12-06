@@ -10,6 +10,8 @@ import './App.css'
 function App() {
   const [termo, setTermo] = useState('')
   const [ano, setAno] = useState('')
+  const [area, setArea] = useState('')
+  const [tipoConteudo, setTipoConteudo] = useState<'' | 'FG' | 'CE'>('')
   const [curso, setCurso] = useState('')
   const [tipoQuestao, setTipoQuestao] = useState<
     '' | 'objetiva' | 'discursiva'
@@ -40,6 +42,8 @@ function App() {
         ano: ano ? Number(ano) : undefined,
         curso: curso.trim() || undefined,
         tipo_questao: tipoQuestao || undefined,
+        area: area.trim() || undefined,
+        tipo_conteudo: tipoConteudo || undefined,
         limite,
         pagina: 1,
       })
@@ -71,6 +75,8 @@ function App() {
         ano: resultado.filtros.ano ?? undefined,
         curso: resultado.filtros.curso ?? undefined,
         tipo_questao: resultado.filtros.tipo_questao ?? undefined,
+        area: resultado.filtros.area ?? undefined,
+        tipo_conteudo: resultado.filtros.tipo_conteudo ?? undefined,
         limite: resultado.limite,
         pagina: novaPagina,
       })
@@ -206,6 +212,32 @@ function App() {
                   value={curso}
                   onChange={(event) => setCurso(event.target.value)}
                 />
+              </div>
+
+              <div>
+                <label htmlFor="filtro-area">Área de conhecimento</label>
+                <input
+                  id="filtro-area"
+                  type="text"
+                  value={area}
+                  onChange={(event) => setArea(event.target.value)}
+                  placeholder="Ex.: Computação"
+                />
+              </div>
+
+              <div className="filtro-campo">
+                <label htmlFor="filtro-conteudo">Tipo de conteúdo</label>
+                <select
+                  id="filtro-conteudo"
+                  value={tipoConteudo}
+                  onChange={(event) =>
+                    setTipoConteudo(event.target.value as '' | 'FG' | 'CE')
+                  }
+                >
+                  <option value="">Todos os conteúdos</option>
+                  <option value="FG">Formação Geral (FG)</option>
+                  <option value="CE">Componente Específico (CE)</option>
+                </select>
               </div>
 
               <div className="filtro-campo">

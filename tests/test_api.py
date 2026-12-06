@@ -220,7 +220,11 @@ class TestAPIEnade(unittest.TestCase):
         self.assertEqual(dados["termo"], "bancos")
         self.assertEqual(
             dados["filtros"],
-            {"ano": None, "curso": None, "tipo_questao": None},
+            {"ano": None,
+             "curso": None,
+             "tipo_questao": None,
+             "area": None,
+             "tipo_conteudo": None},
         )
         self.assertNotIn("_shards", dados)
         self.assertNotIn("timed_out", dados)
@@ -368,6 +372,8 @@ class TestAPIEnade(unittest.TestCase):
                     "ano": 2023,
                     "curso": "Sistemas de Informação",
                     "tipo_questao": "objetiva",
+                    "area": None,
+                    "tipo_conteudo": None,
                 },
             )
             self.cliente_es.search.assert_called_once_with(
@@ -1364,6 +1370,35 @@ class TestAPIEnade(unittest.TestCase):
         self.assertEqual(
             sanitizar_url("http://127.0.0.1:9200"),
             "http://127.0.0.1:9200",
+        )
+
+    def test_buscar_questoes_com_area_e_tipo_conteudo(self):
+        self.cliente_es.search.return_value = {
+            "hits": {"total": {"value": 0}, "hits": []}
+        }
+
+        resposta = self.client.get(
+            "/api/questoes",
+            params={
+                "termo": "algoritmos",
+                "area": "Computação",
+                "tipo_conteudo": "CE",
+            },
+        )
+
+        self.assertEqual(resposta.status_code, 200)
+
+        dados = resposta.json()
+        self.assertEqual(dados["filtros"]["area"], "Computação")
+        self.assertEqual(dados["filtros"]["tipo_conteudo"], "CE")
+
+        consulta = self.cliente_es.search.call_args.kwargs["query"]
+        self.assertEqual(
+            consulta["bool"]["filter"],
+            [
+                {"term": {"area": "Computação"}},
+                {"term": {"tipo_conteudo": "CE"}},
+            ],
         )
 
 

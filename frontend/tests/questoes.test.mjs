@@ -48,6 +48,8 @@ test('retorna questões quando a API responde com sucesso', async () => {
       ano: null,
       curso: null,
       tipo_questao: null,
+      area: 'computação',
+      tipo_conteudo: null,
     },
     resultados: [
       {
@@ -120,6 +122,8 @@ test('envia corretamente os filtros combinados para a API', async () => {
       ano: 2023,
       curso: 'Sistemas de Informação',
       tipo_questao: 'objetiva',
+      area: 'Computação',
+      tipo_conteudo: 'CE',
       limite: 10,
     })
 
@@ -133,6 +137,8 @@ test('envia corretamente os filtros combinados para a API', async () => {
       'Sistemas de Informação',
     )
     assert.equal(url.searchParams.get('tipo_questao'), 'objetiva')
+    assert.equal(url.searchParams.get('area'), 'Computação')
+    assert.equal(url.searchParams.get('tipo_conteudo'), 'CE')
     assert.equal(url.searchParams.get('limite'), '10')
     assert.equal(fetchMock.mock.callCount(), 1)
   } finally {

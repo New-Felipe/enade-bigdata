@@ -4,7 +4,6 @@ export interface Alternativa {
   imagem?: string | null
 }
 
-
 export interface Questao {
   id: string
   area: string
@@ -43,6 +42,8 @@ export interface RespostaBuscaQuestoes {
     ano: number | null
     curso: string | null
     tipo_questao: 'objetiva' | 'discursiva' | null
+    area: string | null
+    tipo_conteudo: 'FG' | 'CE' | null
   }
   resultados: ResultadoQuestao[]
 }

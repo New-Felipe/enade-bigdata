@@ -104,6 +104,36 @@ class TestConsultasElasticsearch(unittest.TestCase):
         )
 
 
+    def test_buscar_questoes_com_area_e_tipo_conteudo(self):
+        """Verifica os filtros por área e tipo de conteúdo."""
+        cliente = Mock()
+        cliente.search.return_value = {
+            "hits": {
+                "total": {"value": 0},
+                "hits": [],
+            }
+        }
+
+        buscar_questoes(
+            cliente,
+            "algoritmos",
+            area="Computação",
+            tipo_conteudo="CE",
+        )
+
+        cliente.search.assert_called_once()
+
+        consulta = cliente.search.call_args.kwargs["query"]
+
+        self.assertEqual(
+            consulta["bool"]["filter"],
+            [
+                {"term": {"area": "Computação"}},
+                {"term": {"tipo_conteudo": "CE"}},
+            ],
+        )
+
+
     def test_agregar_questoes(self):
         cliente = Mock()
 

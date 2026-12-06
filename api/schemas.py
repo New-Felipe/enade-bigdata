@@ -359,6 +359,14 @@ class FiltrosBuscaResponse(BaseModel):
         default=None,
         description="Filtro de tipo de questão aplicado.",
     )
+    area: str | None = Field(
+        default=None,
+        description="Área de conhecimento utilizada no filtro.",
+    )
+    tipo_conteudo: Literal["FG", "CE"] | None = Field(
+        default=None,
+        description="Tipo de conteúdo utilizado no filtro (FG ou CE).",
+    )
 
 
 class QuestaoBuscaItem(BaseModel):

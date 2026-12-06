@@ -4,7 +4,10 @@ export interface FiltrosBusca {
   ano?: number
   curso?: string
   tipo_questao?: 'objetiva' | 'discursiva'
+  area?: string
+  tipo_conteudo?: 'FG' | 'CE'
   limite?: number
+  pagina?: number
 }
 
 export interface FiltrosBusca {
@@ -39,6 +42,14 @@ export async function buscarQuestoes(
 
   if (filtros.tipo_questao) {
     parametros.set('tipo_questao', filtros.tipo_questao)
+  }
+
+  if (filtros.area) {
+  parametros.set('area', filtros.area)
+  }
+
+  if (filtros.tipo_conteudo) {
+    parametros.set('tipo_conteudo', filtros.tipo_conteudo)
   }
 
   if (filtros.limite !== undefined) {
