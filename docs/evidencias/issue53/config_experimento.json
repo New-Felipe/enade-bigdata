@@ -1,0 +1,56 @@
+{
+  "data_utc": "2026-12-06T06:52:03.928234+00:00",
+  "run_id": "r4",
+  "sistema_operacional": "Windows-11-10.0.26300-SP0",
+  "arquitetura": "AMD64",
+  "cpus_logicas": 12,
+  "memoria_total_gb": 31.77,
+  "memoria_disponivel_gb": 13.75,
+  "python_versao": "3.14.7",
+  "docker_versao": "Client 29.6.2 / Server 29.6.2",
+  "servicos_experimentais": {
+    "kafka_imagem": "apache/kafka:3.9.1",
+    "kafka_limites": {
+      "cpus": 2.0,
+      "memoria": "1024m",
+      "particoes": 3
+    },
+    "elasticsearch_imagem": "docker.elastic.co/elasticsearch/elasticsearch:8.15.3",
+    "elasticsearch_limites": {
+      "cpus": 2.0,
+      "memoria": "1536m",
+      "jvm_heap": "512m"
+    },
+    "redis_imagem": "redis:7.4-alpine",
+    "redis_limites": {
+      "cpus": 1.0,
+      "memoria": "384m",
+      "maxmemory": "256mb"
+    },
+    "fastapi_autenticacao": "JWT HS256 emitido via OpenLDAP LDAPS real (enade-openldap) com RBAC ativo",
+    "pilha_kafka_es_modo": "infraestrutura de desenvolvimento isolada (docker-compose.bench53.yml, sem TLS/GSSAPI no broker/ES para testes controlados sem interferir nos volumes persistentes)"
+  },
+  "parametros_execucao": {
+    "run_id": "r4",
+    "volumes": [
+      50,
+      200,
+      500
+    ],
+    "repeticoes": 3,
+    "amostras_http": 300,
+    "aquecimento_http": 20,
+    "concorrencia_http": 1,
+    "concorrencia_http_paralela": 8,
+    "particoes_kafka": 3,
+    "kafka_bootstrap": "127.0.0.1:39092",
+    "es_url": "http://127.0.0.1:19200",
+    "redis_url": "redis://127.0.0.1:26379/0",
+    "redis_prefix": "enade_bench53",
+    "api_url": "http://127.0.0.1:18000",
+    "cache_ttl_segundos": 300,
+    "cache_ttl_curto_segundos": 2,
+    "timeout_http_segundos": 10.0,
+    "output_dir": "docs\\evidencias\\issue53"
+  }
+}

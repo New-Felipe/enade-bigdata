@@ -1179,6 +1179,12 @@ $env:RUN_LIVE_SECURITY_TESTS = "1"
 - **Exportação JSON e PDF (`api/exportacao.py`):** endpoints `GET /api/lista/exportar/{json|pdf}` e `POST /api/exportar/{json|pdf}` preservando enunciado, alternativas, imagens (com proteção contra *path traversal* sob `IMAGENS_BASE_DIR`), metadados, rastreabilidade, questões discursivas e anuladas. Política RBAC de gabarito: `professor` pode incluir/omitir gabarito oficial (padrão `true`); `estudante` exporta caderno de estudo sem gabarito oficial (padrão `false`, recebendo HTTP `403` caso solicite `incluir_gabarito=true`).
 - **Readiness (`GET /health/ready`):** preserva `GET /health` (liveness) e adiciona verificação leve de conectividade com Elasticsearch e Redis (HTTP `200` saudável / `503` degradado) sem expor credenciais ou detalhes internos.
 
+### Desempenho, Confiabilidade e Resiliência — Issue #53
+
+- **Infraestrutura experimental isolada:** [docker-compose.bench53.yml](docker-compose.bench53.yml) (projeto `-p enade-bench53`, rede/volumes/portas dedicados, sem interferência nos serviços persistentes `enade-*`).
+- **Suíte reproduzível:** `benchmarks/issue53/` (`runner.py`, `bench_ingestao_lag.py`, `bench_http_redis.py`, `bench_resiliencia.py`, `estatisticas.py`, `graficos.py`) e testes automatizados em `tests/test_benchmarks_issue53.py`.
+- **Evidências e relatório técnico:** [Análise Experimental de Desempenho, Confiabilidade e Resiliência](docs/evidencias/issue53/relatorio_issue53.md), CSVs brutos/consolidados e 7 gráficos PNG em `docs/evidencias/issue53/graficos/`.
+
 ## Próximos passos
 
 - Compatibilização dos JSONs intermediários da extração (Issue #3) com o Schema canônico (Issue #1 / Issue #47) para integração posterior ao pipeline Kafka → Elasticsearch.
