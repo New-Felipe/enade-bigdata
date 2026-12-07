@@ -8,6 +8,9 @@ def buscar_questoes(
     ano=None,
     curso=None,
     tipo_questao=None,
+    area=None,
+    tipo_conteudo=None,
+    deslocamento=0,
 ):
     filtros = []
 
@@ -19,6 +22,12 @@ def buscar_questoes(
 
     if tipo_questao is not None:
         filtros.append({"term": {"tipo_questao": tipo_questao}})
+
+    if area is not None:
+        filtros.append({"term": {"area": area}})
+
+    if tipo_conteudo is not None:
+        filtros.append({"term": {"tipo_conteudo": tipo_conteudo}})
 
     consulta = {
         "match": {
@@ -43,6 +52,7 @@ def buscar_questoes(
             }
         },
         size=tamanho,
+        from_=deslocamento,
     )
 
 

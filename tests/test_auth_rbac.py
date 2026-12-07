@@ -4,13 +4,13 @@ import base64
 import json
 import logging
 import os
-from pathlib import Path
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
-from fastapi.testclient import TestClient
 import jwt
+from fastapi.testclient import TestClient
 
 from api.auth.config import ConfiguracoesSeguranca, carregar_configuracoes_seguranca
 from api.auth.ldap_client import (
@@ -437,6 +437,10 @@ class TestAuthRBACAPI(unittest.TestCase):
             ("/api/auth/me", {}),
             ("/api/questoes", {"termo": "banco"}),
             (f"/api/questoes/{QUESTAO_OBJETIVA['id']}", {}),
+            (
+                f"/api/questoes/{QUESTAO_OBJETIVA['id']}/imagens/exemplo.png",
+                {},
+            ),
             ("/api/estatisticas", {}),
         ]
         for rota, params in rotas:

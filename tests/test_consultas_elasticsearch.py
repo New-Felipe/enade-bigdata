@@ -44,6 +44,7 @@ class TestConsultasElasticsearch(unittest.TestCase):
                 }
             },
             size=10,
+            from_=0,
         )
 
         self.assertEqual(resultado, resposta_simulada)
@@ -99,6 +100,37 @@ class TestConsultasElasticsearch(unittest.TestCase):
                 }
             },
             size=5,
+            from_=0,
+        )
+
+
+    def test_buscar_questoes_com_area_e_tipo_conteudo(self):
+        """Verifica os filtros por área e tipo de conteúdo."""
+        cliente = Mock()
+        cliente.search.return_value = {
+            "hits": {
+                "total": {"value": 0},
+                "hits": [],
+            }
+        }
+
+        buscar_questoes(
+            cliente,
+            "algoritmos",
+            area="Computação",
+            tipo_conteudo="CE",
+        )
+
+        cliente.search.assert_called_once()
+
+        consulta = cliente.search.call_args.kwargs["query"]
+
+        self.assertEqual(
+            consulta["bool"]["filter"],
+            [
+                {"term": {"area": "Computação"}},
+                {"term": {"tipo_conteudo": "CE"}},
+            ],
         )
 
 
@@ -155,6 +187,35 @@ class TestConsultasElasticsearch(unittest.TestCase):
         )
 
         self.assertEqual(resultado, resposta_simulada)
+
+
+    def test_buscar_questoes_com_paginacao(self):
+        """Verifica o deslocamento dos resultados na segunda página."""
+        cliente = Mock()
+        cliente.search.return_value = {
+            "hits": {
+                "total": {"value": 25},
+                "hits": [],
+            }
+        }
+
+        buscar_questoes(
+            cliente,
+            "banco",
+            tamanho=10,
+            deslocamento=10,
+        )
+
+        self.assertEqual(
+            cliente.search.call_args.kwargs["size"],
+            10,
+        )
+        self.assertEqual(
+            cliente.search.call_args.kwargs["from_"],
+            10,
+        )
+        cliente.search.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

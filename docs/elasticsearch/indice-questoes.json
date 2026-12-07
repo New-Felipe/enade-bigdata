@@ -31,7 +31,9 @@
         "type": "text",
         "analyzer": "brazilian"
       },
-      "imagens_enunciado": { "type": "keyword" },
+      "imagens_enunciado": {
+        "type": "keyword"
+      },
       "alternativas": {
         "type": "nested",
         "properties": {
@@ -40,7 +42,9 @@
             "type": "text",
             "analyzer": "brazilian"
           },
-          "imagem": { "type": "keyword" }
+          "imagem": {
+            "type": "keyword"
+          }
         }
       },
       "gabarito": { "type": "keyword" },

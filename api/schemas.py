@@ -359,6 +359,14 @@ class FiltrosBuscaResponse(BaseModel):
         default=None,
         description="Filtro de tipo de questão aplicado.",
     )
+    area: str | None = Field(
+        default=None,
+        description="Área de conhecimento utilizada no filtro.",
+    )
+    tipo_conteudo: Literal["FG", "CE"] | None = Field(
+        default=None,
+        description="Tipo de conteúdo utilizado no filtro (FG ou CE).",
+    )
 
 
 class QuestaoBuscaItem(BaseModel):
@@ -405,6 +413,14 @@ class BuscaQuestoesResponse(BaseModel):
         le=50,
         description="Limite máximo de itens solicitado na consulta.",
     )
+
+    pagina: int = Field(
+        default=1,
+        ge=1,
+        le=200,
+        description="Número da página atual, começando em 1.",
+    )
+
     termo: str = Field(description="Termo de busca aplicado.")
     filtros: FiltrosBuscaResponse = Field(
         description="Filtros estruturados aplicados na consulta."

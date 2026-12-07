@@ -13,6 +13,8 @@ from elastic_transport import (
     ObjectApiResponse,
 )
 from elasticsearch.exceptions import ApiError, NotFoundError
+from api.routes import _nome_imagem_valido
+from api.schemas import EXEMPLO_QUESTAO_COM_IMAGENS
 from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
@@ -100,6 +102,94 @@ class TestAPIEnade(unittest.TestCase):
             headers={"Authorization": f"Bearer {token_professor}"},
         )
 
+
+    def test_imagem_questao_inexistente_retorna_404(self):
+        """Não permite acessar imagens de questões inexistentes."""
+        self.cliente_es.get.side_effect = _criar_not_found_error()
+
+        resposta = self.client.get(
+            "/api/questoes/questao-inexistente/imagens/exemplo.png"
+        )
+
+        self.assertEqual(resposta.status_code, 404)
+        self.cliente_es.get.assert_called_once()
+
+
+    def test_imagem_autorizada_retorna_200(self):
+        """Entrega uma imagem vinculada a uma questão existente."""
+        from api.schemas import EXEMPLO_QUESTAO_COM_IMAGENS
+
+        questao = {
+            **EXEMPLO_QUESTAO_COM_IMAGENS,
+            "id": "enade-formacao-geral-2017-fg-obj-q01",
+            "ano": 2017,
+            "imagens_enunciado": ["imagens/questao_01_graficos.png"],
+        }
+
+        self.cliente_es.get.return_value = {
+            "_id": questao["id"],
+            "found": True,
+            "_source": questao,
+        }
+
+        resposta = self.client.get(
+            "/api/questoes/enade-formacao-geral-2017-fg-obj-q01"
+            "/imagens/questao_01_graficos.png"
+        )
+
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual(resposta.headers["content-type"], "image/png")
+        self.assertTrue(resposta.content)
+        self.cliente_es.get.assert_called_once()
+
+
+    def test_imagem_nao_associada_questao_retorna_404(self):
+        """Impede acesso a imagens não associadas à questão."""
+        self.cliente_es.get.return_value = {
+            "_id": "enade-sistemas-de-informacao-2021-ce-obj-q33",
+            "found": True,
+            "_source": EXEMPLO_QUESTAO_COM_IMAGENS,
+        }
+
+        resposta = self.client.get(
+            "/api/questoes/"
+            "enade-sistemas-de-informacao-2021-ce-obj-q33"
+            "/imagens/arquivo-nao-autorizado.png"
+        )
+
+        self.assertEqual(resposta.status_code, 404)
+        self.cliente_es.get.assert_called_once()
+
+
+    def test_validacao_nome_imagem(self):
+        """Aceita imagens válidas e rejeita caminhos não autorizados."""
+        nomes_validos = [
+            "questao_01_graficos.png",
+            "questao_33_A.jpg",
+            "diagrama.jpeg",
+            "imagem.webp",
+        ]
+
+        nomes_invalidos = [
+            "",
+            ".",
+            "..",
+            "../segredo.png",
+            "..\\segredo.png",
+            "pasta/imagem.png",
+            "pasta\\imagem.png",
+            "arquivo.pdf",
+            "arquivo.txt",
+        ]
+
+        for nome in nomes_validos:
+            with self.subTest(nome=nome):
+                self.assertTrue(_nome_imagem_valido(nome))
+
+        for nome in nomes_invalidos:
+            with self.subTest(nome=nome):
+                self.assertFalse(_nome_imagem_valido(nome))
+
     # ------------------------------------------------------------------
     # Health
     # ------------------------------------------------------------------
@@ -157,7 +247,11 @@ class TestAPIEnade(unittest.TestCase):
         self.assertEqual(dados["termo"], "bancos")
         self.assertEqual(
             dados["filtros"],
-            {"ano": None, "curso": None, "tipo_questao": None},
+            {"ano": None,
+             "curso": None,
+             "tipo_questao": None,
+             "area": None,
+             "tipo_conteudo": None},
         )
         self.assertNotIn("_shards", dados)
         self.assertNotIn("timed_out", dados)
@@ -182,6 +276,7 @@ class TestAPIEnade(unittest.TestCase):
             query={"match": {"enunciado": "bancos"}},
             highlight={"fields": {"enunciado": {}}},
             size=10,
+            from_=0,
         )
 
     def test_buscar_questoes_sem_resultados(self):
@@ -219,6 +314,7 @@ class TestAPIEnade(unittest.TestCase):
             },
             highlight={"fields": {"enunciado": {}}},
             size=10,
+            from_=0,
         )
 
     def test_buscar_questoes_filtro_curso(self):
@@ -245,6 +341,7 @@ class TestAPIEnade(unittest.TestCase):
             },
             highlight={"fields": {"enunciado": {}}},
             size=10,
+            from_=0,
         )
 
     def test_buscar_questoes_filtro_tipo(self):
@@ -271,6 +368,7 @@ class TestAPIEnade(unittest.TestCase):
             },
             highlight={"fields": {"enunciado": {}}},
             size=10,
+            from_=0,
         )
 
     def test_buscar_questoes_filtros_combinados_e_limites_extremos(self):
@@ -301,6 +399,8 @@ class TestAPIEnade(unittest.TestCase):
                     "ano": 2023,
                     "curso": "Sistemas de Informação",
                     "tipo_questao": "objetiva",
+                    "area": None,
+                    "tipo_conteudo": None,
                 },
             )
             self.cliente_es.search.assert_called_once_with(
@@ -317,6 +417,7 @@ class TestAPIEnade(unittest.TestCase):
                 },
                 highlight={"fields": {"enunciado": {}}},
                 size=limite_testado,
+                from_=0,
             )
 
     def test_buscar_questoes_rejeita_entradas_invalidas_com_422(self):
@@ -339,6 +440,36 @@ class TestAPIEnade(unittest.TestCase):
                 self.assertEqual(resposta.status_code, 422)
 
         self.cliente_es.search.assert_not_called()
+
+
+    def test_buscar_questoes_segunda_pagina(self):
+        """Verifica o deslocamento enviado para a segunda página."""
+        self.cliente_es.search.return_value = {
+            "hits": {
+                "total": {"value": 25},
+                "hits": [],
+            }
+        }
+
+        resposta = self.client.get(
+            "/api/questoes",
+            params={
+                "termo": "banco",
+                "pagina": 2,
+                "limite": 10,
+            },
+        )
+
+        self.assertEqual(resposta.status_code, 200)
+        self.assertEqual(resposta.json()["total"], 25)
+        self.assertEqual(resposta.json()["limite"], 10)
+        self.assertEqual(resposta.json()["pagina"], 2)
+        self.cliente_es.search.assert_called_once()
+        self.assertEqual(
+            self.cliente_es.search.call_args.kwargs["from_"],
+            10,
+        )
+
 
     # ------------------------------------------------------------------
     # Questão individual (GET /api/questoes/{questao_id})
@@ -1266,6 +1397,35 @@ class TestAPIEnade(unittest.TestCase):
         self.assertEqual(
             sanitizar_url("http://127.0.0.1:9200"),
             "http://127.0.0.1:9200",
+        )
+
+    def test_buscar_questoes_com_area_e_tipo_conteudo(self):
+        self.cliente_es.search.return_value = {
+            "hits": {"total": {"value": 0}, "hits": []}
+        }
+
+        resposta = self.client.get(
+            "/api/questoes",
+            params={
+                "termo": "algoritmos",
+                "area": "Computação",
+                "tipo_conteudo": "CE",
+            },
+        )
+
+        self.assertEqual(resposta.status_code, 200)
+
+        dados = resposta.json()
+        self.assertEqual(dados["filtros"]["area"], "Computação")
+        self.assertEqual(dados["filtros"]["tipo_conteudo"], "CE")
+
+        consulta = self.cliente_es.search.call_args.kwargs["query"]
+        self.assertEqual(
+            consulta["bool"]["filter"],
+            [
+                {"term": {"area": "Computação"}},
+                {"term": {"tipo_conteudo": "CE"}},
+            ],
         )
 
 

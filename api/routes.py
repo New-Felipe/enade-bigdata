@@ -1,10 +1,13 @@
 """Rotas HTTP da API REST ENADE Big Data."""
 
 import logging
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from elasticsearch.exceptions import ApiError, NotFoundError, TransportError
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import Path as PathParam
+from fastapi.responses import FileResponse
 from pydantic import StringConstraints, ValidationError
 
 from api.auth.dependencies import (
@@ -15,14 +18,14 @@ from api.auth.dependencies import (
 from api.auth.models import UsuarioAutenticado
 from api.elasticsearch_client import obter_cliente_elasticsearch
 from api.schemas import (
-    AgregacaoAnoItem,
-    AgregacaoTextoItem,
-    BuscaQuestoesResponse,
     EXEMPLO_BUSCA_QUESTOES,
     EXEMPLO_ESTATISTICAS,
     EXEMPLO_QUESTAO_COM_IMAGENS,
     EXEMPLO_QUESTAO_DISCURSIVA,
     EXEMPLO_QUESTAO_OBJETIVA,
+    AgregacaoAnoItem,
+    AgregacaoTextoItem,
+    BuscaQuestoesResponse,
     ErroResponse,
     EstatisticasResponse,
     FiltrosBuscaResponse,
@@ -40,7 +43,25 @@ MENSAGEM_ES_INDISPONIVEL = "Serviço de busca temporariamente indisponível."
 DESCRICAO_503_OPENAPI = (
     "Elasticsearch indisponível ou índice `enade-questoes` inexistente/indisponível."
 )
+
 PADRAO_QUESTAO_ID = r"^[A-Za-z0-9][A-Za-z0-9-]{2,127}$"
+
+EXTENSOES_IMAGEM_PERMITIDAS = {".png", ".jpg", ".jpeg", ".webp"}
+
+
+def _nome_imagem_valido(nome_arquivo: str) -> bool:
+    """Aceita somente nomes simples de arquivos de imagem."""
+    caminho = Path(nome_arquivo)
+
+    return (
+        bool(nome_arquivo)
+        and nome_arquivo not in {".", ".."}
+        and "/" not in nome_arquivo
+        and "\\" not in nome_arquivo
+        and caminho.name == nome_arquivo
+        and caminho.suffix.lower() in EXTENSOES_IMAGEM_PERMITIDAS
+    )
+
 
 TextoObrigatorio = Annotated[
     str,
@@ -215,6 +236,20 @@ def listar_questoes(
             examples=["objetiva"],
         ),
     ] = None,
+    area: Annotated[
+        TextoOpcional,
+        Query(
+            description="Filtra pela área de conhecimento da questão.",
+            examples=["Computação"],
+        ),
+    ] = None,
+    tipo_conteudo: Annotated[
+        Literal["FG", "CE"] | None,
+        Query(
+            description="Filtra pelo tipo de conteúdo: FG ou CE.",
+            examples=["CE"],
+        ),
+    ] = None,
     limite: Annotated[
         int,
         Query(
@@ -224,6 +259,15 @@ def listar_questoes(
             examples=[10],
         ),
     ] = 10,
+        pagina: Annotated[
+        int,
+        Query(
+            ge=1,
+            le=200,
+            description="Página dos resultados (começa em 1).",
+            examples=[1],
+        ),
+    ] = 1,
     cliente: Any = Depends(obter_cliente_elasticsearch),
     _usuario: UsuarioAutenticado = Depends(
         exigir_perfis("estudante", "professor")
@@ -257,6 +301,9 @@ def listar_questoes(
             ano=ano,
             curso=curso,
             tipo_questao=tipo_questao,
+            area=area,
+            tipo_conteudo=tipo_conteudo,
+            deslocamento=(pagina - 1) * limite,
         )
     except (TransportError, ApiError) as erro:
         raise _tratar_erro_elasticsearch("busca de questões", erro) from erro
@@ -268,11 +315,14 @@ def listar_questoes(
         total=_extrair_total_hits(resposta),
         quantidade=len(resultados),
         limite=limite,
+        pagina=pagina,
         termo=termo,
         filtros=FiltrosBuscaResponse(
             ano=ano,
             curso=curso,
             tipo_questao=tipo_questao,
+            area=area,
+            tipo_conteudo=tipo_conteudo,
         ),
         resultados=resultados,
     )
@@ -356,7 +406,7 @@ def obter_questao_por_id(
     response: Response,
     questao_id: Annotated[
         str,
-        Path(
+        PathParam(
             min_length=3,
             max_length=128,
             pattern=PADRAO_QUESTAO_ID,
@@ -411,6 +461,95 @@ def obter_questao_por_id(
         cache.armazenar_questao(chave_cache, resultado.model_dump(mode="json"))
     response.headers["X-Cache"] = status_cache
     return resultado
+
+
+@router.get(
+    "/api/questoes/{questao_id}/imagens/{nome_arquivo}",
+    tags=["Questões"],
+    summary="Recupera uma imagem associada a uma questão",
+)
+def obter_imagem_questao(
+    request: Request,
+    response: Response,
+    questao_id: Annotated[
+        str,
+        PathParam(
+            min_length=3,
+            max_length=128,
+            pattern=PADRAO_QUESTAO_ID,
+        ),
+    ],
+    nome_arquivo: str,
+    cliente: Any = Depends(obter_cliente_elasticsearch),
+    _usuario: UsuarioAutenticado = Depends(
+        exigir_perfis("estudante", "professor")
+    ),
+) -> FileResponse:
+    questao = obter_questao_por_id(
+        request=request,
+        response=response,
+        questao_id=questao_id,
+        cliente=cliente,
+    )
+
+    if not _nome_imagem_valido(nome_arquivo):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Imagem não encontrada.",
+        )
+
+
+    imagens_autorizadas = set(questao.imagens_enunciado or [])
+
+    for alternativa in questao.alternativas or []:
+        if alternativa.imagem:
+            imagens_autorizadas.add(alternativa.imagem)
+
+    caminho_relativo = f"imagens/{nome_arquivo}"
+
+    if caminho_relativo not in imagens_autorizadas:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Imagem não encontrada.",
+        )
+
+
+
+    raiz_projeto = Path(__file__).resolve().parent.parent
+
+    diretorios_por_ano = {
+        2017: "2017",
+        2021: "2021",
+    }
+
+    ano_diretorio = diretorios_por_ano.get(questao.ano)
+
+    if ano_diretorio is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Imagem não encontrada.",
+        )
+
+    diretorio_imagens = (
+        raiz_projeto
+        / "data"
+        / "processed"
+        / "enade"
+        / ano_diretorio
+        / "sistemas_de_informacao"
+        / "questoes_canonicas"
+        / "imagens"
+    ).resolve()
+
+    arquivo = (diretorio_imagens / nome_arquivo).resolve()
+
+    if not arquivo.is_relative_to(diretorio_imagens) or not arquivo.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Imagem não encontrada.",
+        )
+
+    return FileResponse(arquivo)
 
 
 @router.get(
